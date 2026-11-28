@@ -431,6 +431,7 @@ export async function handleSimpleRoutes(
         offlineSessionTtlMinutes: current.offlineSessionTtlMinutes,
         offlineMaxRetries: current.offlineMaxRetries,
         allowClientSelfRegistration: current.allowClientSelfRegistration,
+        requireClientAuthForMenu: current.requireClientAuthForMenu,
       };
 
       for (const key of ['lunchPrice', 'dinnerPrice', 'packagingPrice', 'deliveryPrice'] as const) {
@@ -512,6 +513,13 @@ export async function handleSimpleRoutes(
           return true;
         }
         next.allowClientSelfRegistration = body.allowClientSelfRegistration;
+      }
+      if (body.requireClientAuthForMenu !== undefined) {
+        if (typeof body.requireClientAuthForMenu !== 'boolean') {
+          sendError(res, 400, 'Validation Error', 'requireClientAuthForMenu doit être un booléen.');
+          return true;
+        }
+        next.requireClientAuthForMenu = body.requireClientAuthForMenu;
       }
       if (body.closedDates !== undefined) {
         if (!Array.isArray(body.closedDates) || body.closedDates.length > 60) {

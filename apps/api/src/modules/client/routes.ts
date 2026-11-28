@@ -42,21 +42,35 @@ function authenticatedCustomer(req: IncomingMessage): DbCustomer | undefined {
   return customerId ? janitouStore.getCustomerById(customerId) : undefined;
 }
 
-function tooManyAttempts(phone: string): boolean {
-  const key = normalizePhone(phone);
+function clientIp(req: IncomingMessage): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
+  return req.socket.remoteAddress || 'local';
+}
+
+function hitBucket(key: string, maxAttempts: number, windowMs = 15 * 60 * 1000): boolean {
   const now = Date.now();
   const attempt = loginAttempts.get(key);
   if (!attempt || now > attempt.resetAt) {
-    loginAttempts.set(key, { count: 1, resetAt: now + 15 * 60 * 1000 });
+    loginAttempts.set(key, { count: 1, resetAt: now + windowMs });
     return false;
   }
   attempt.count += 1;
-  return attempt.count > 8;
+  return attempt.count > maxAttempts;
+}
+
+function tooManyAttempts(phone: string, req?: IncomingMessage): boolean {
+  const normalized = normalizePhone(phone);
+  const byPhone = hitBucket(`phone:${normalized}`, 8);
+  const byIp = req ? hitBucket(`ip:${clientIp(req)}`, 30) : false;
+  return byPhone || byIp;
 }
 
 function clearAttempts(phone: string): void {
-  loginAttempts.delete(normalizePhone(phone));
+  loginAttempts.delete(`phone:${normalizePhone(phone)}`);
 }
+
+const WEAK_PINS = new Set(['0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999', '1234', '4321']);
 
 function parsePackaging(value: unknown): PackagingType | undefined {
   return value === 'INDIVIDUAL' || value === 'COLLECTIVE' ? value : undefined;
@@ -186,6 +200,10 @@ export async function handleClientRoutes(
       sendError(res, 400, 'Validation Error', 'البيانات غير مكتملة أو غير صالحة.');
       return true;
     }
+    if (hitBucket(`reg:${clientIp(req)}`, 10)) {
+      sendError(res, 429, 'Too Many Requests', 'محاولات كثيرة، أعد المحاولة لاحقاً.');
+      return true;
+    }
     if (janitouStore.getCustomerByPhone(phone)) {
       sendError(res, 409, 'Conflict', 'رقم الهاتف مسجل مسبقاً.');
       return true;
@@ -214,7 +232,7 @@ export async function handleClientRoutes(
     }
     const phone = sanitizeString(body.phone || '');
     const pin = String(body.pin || '');
-    if (tooManyAttempts(phone)) {
+    if (tooManyAttempts(phone, req)) {
       sendError(res, 429, 'Too Many Requests', 'محاولات كثيرة، أعد المحاولة لاحقاً.');
       return true;
     }
@@ -244,6 +262,52 @@ export async function handleClientRoutes(
     return true;
   }
 
+  if (pathname === '/api/v1/client/logout-all' && method === 'POST') {
+    const customer = authenticatedCustomer(req);
+    if (!customer) {
+      sendError(res, 401, 'Unauthorized', 'الجلسة غير صالحة.');
+      return true;
+    }
+    const removed = await janitouStore.revokeAllClientSessions(customer.id);
+    sendJson(res, 200, { success: true, revoked: removed });
+    return true;
+  }
+
+  if (pathname === '/api/v1/client/pin/change' && method === 'POST') {
+    const customer = authenticatedCustomer(req);
+    if (!customer) {
+      sendError(res, 401, 'Unauthorized', 'الجلسة غير صالحة.');
+      return true;
+    }
+    let body: { currentPin?: string; newPin?: string };
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      sendError(res, 400, 'Validation Error', 'Corps JSON invalide.');
+      return true;
+    }
+    const currentPin = String(body.currentPin || '');
+    const newPin = String(body.newPin || '').trim();
+    if (!customer.pinSalt || !customer.pinHash || !verifyPin(currentPin, customer.pinSalt, customer.pinHash)) {
+      sendError(res, 401, 'Unauthorized', 'رمز الدخول الحالي غير صحيح.');
+      return true;
+    }
+    if (!/^\d{4}$/.test(newPin) || WEAK_PINS.has(newPin) || newPin === currentPin) {
+      sendError(
+        res,
+        400,
+        'Validation Error',
+        'اختر رمزاً جديداً من 4 أرقام غير بسيط (مثال: تجنب 0000 و1234).'
+      );
+      return true;
+    }
+    const header = req.headers.authorization;
+    const token = header?.startsWith('Bearer ') ? header.slice('Bearer '.length) : undefined;
+    await janitouStore.changeClientPin(customer.id, newPin, token);
+    sendJson(res, 200, { success: true, message: 'تم تغيير رمز الدخول وحماية الجلسة.' });
+    return true;
+  }
+
   if (pathname === '/api/v1/client/me' && method === 'GET') {
     const customer = authenticatedCustomer(req);
     if (!customer) {
@@ -251,6 +315,45 @@ export async function handleClientRoutes(
       return true;
     }
     sendJson(res, 200, { account: accountView(customer) });
+    return true;
+  }
+
+  if (pathname === '/api/v1/client/me' && method === 'PATCH') {
+    const customer = authenticatedCustomer(req);
+    if (!customer) {
+      sendError(res, 401, 'Unauthorized', 'الجلسة غير صالحة.');
+      return true;
+    }
+    let body: { contactName?: string; deliveryAddress?: string };
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      sendError(res, 400, 'Validation Error', 'Corps JSON invalide.');
+      return true;
+    }
+    const patch: { contactName?: string; deliveryAddress?: string } = {};
+    if (body.contactName !== undefined) {
+      const contactName = sanitizeString(body.contactName);
+      if (contactName.length < 2 || contactName.length > 80) {
+        sendError(res, 400, 'Validation Error', 'الاسم الكامل غير صالح.');
+        return true;
+      }
+      patch.contactName = contactName;
+    }
+    if (body.deliveryAddress !== undefined) {
+      const deliveryAddress = sanitizeString(body.deliveryAddress);
+      if (deliveryAddress.length < 5 || deliveryAddress.length > 200) {
+        sendError(res, 400, 'Validation Error', 'عنوان التوصيل غير صالح.');
+        return true;
+      }
+      patch.deliveryAddress = deliveryAddress;
+    }
+    if (!patch.contactName && !patch.deliveryAddress) {
+      sendError(res, 400, 'Validation Error', 'لا توجد بيانات للتحديث.');
+      return true;
+    }
+    const updated = janitouStore.updateClientProfile(customer.id, patch);
+    sendJson(res, 200, { account: accountView(updated || customer) });
     return true;
   }
 
@@ -268,6 +371,7 @@ export async function handleClientRoutes(
         offlineSessionTtlMinutes: settings.offlineSessionTtlMinutes ?? 120,
         offlineMaxRetries: settings.offlineMaxRetries ?? 5,
         allowClientSelfRegistration: Boolean(settings.allowClientSelfRegistration),
+        requireClientAuthForMenu: Boolean(settings.requireClientAuthForMenu),
       },
     });
     return true;
@@ -275,6 +379,10 @@ export async function handleClientRoutes(
 
   if (pathname === '/api/v1/client/catalogue' && method === 'GET') {
     const settings = janitouStore.getSimpleSettings();
+    if (settings.requireClientAuthForMenu && !authenticatedCustomer(req)) {
+      sendError(res, 401, 'Unauthorized', 'سجّل الدخول لعرض القائمة والأسعار.');
+      return true;
+    }
     sendJson(res, 200, {
       dishes: janitouStore.getClientDishes(),
       packagingPrice: settings.packagingPrice,
@@ -287,6 +395,10 @@ export async function handleClientRoutes(
   if (pathname === '/api/v1/client/guest-orders' && method === 'GET') {
     const phone = sanitizeString(searchParams.get('phone') || '');
     const orderNumber = sanitizeString(searchParams.get('orderNumber') || '');
+    if (hitBucket(`guest:${clientIp(req)}`, 15)) {
+      sendError(res, 429, 'Too Many Requests', 'محاولات كثيرة، أعد المحاولة لاحقاً.');
+      return true;
+    }
     if (normalizePhone(phone).length < 9 || normalizePhone(phone).length > 15) {
       sendError(res, 400, 'Validation Error', 'رقم الهاتف غير صحيح.');
       return true;
@@ -296,10 +408,13 @@ export async function handleClientRoutes(
       sendJson(res, 200, { orders: [] });
       return true;
     }
-    const orders = [
-      ...janitouStore.getPendingClientOrders(customer.id),
-      ...janitouStore.getClientOrders(customer.id),
-    ]
+    const sessionCustomer = authenticatedCustomer(req);
+    const hasProtectedAccount = Boolean(customer.pinHash) && sessionCustomer?.id !== customer.id;
+    // Never expose confirmed orders of PIN-protected accounts without Bearer auth.
+    const visibleOrders = hasProtectedAccount
+      ? janitouStore.getPendingClientOrders(customer.id)
+      : [...janitouStore.getPendingClientOrders(customer.id), ...janitouStore.getClientOrders(customer.id)];
+    const orders = visibleOrders
       .filter((order) => !orderNumber || order.orderNumber === orderNumber)
       .sort((left, right) => right.deliveryDate.localeCompare(left.deliveryDate))
       .slice(0, 30)
@@ -418,6 +533,11 @@ export async function handleClientRoutes(
   }
 
   if (pathname === '/api/v1/client/menu' && method === 'GET') {
+    const settings = janitouStore.getSimpleSettings();
+    if (settings.requireClientAuthForMenu && !authenticatedCustomer(req)) {
+      sendError(res, 401, 'Unauthorized', 'سجّل الدخول لعرض القائمة.');
+      return true;
+    }
     const today = toIsoDate(new Date());
     const from = searchParams.get('from') || today;
     const to = searchParams.get('to') || addDaysIso(today, 6);

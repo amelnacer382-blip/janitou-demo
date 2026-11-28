@@ -951,6 +951,10 @@ export class JanitouStore {
         typeof input.allowClientSelfRegistration === 'boolean'
           ? input.allowClientSelfRegistration
           : base.allowClientSelfRegistration,
+      requireClientAuthForMenu:
+        typeof input.requireClientAuthForMenu === 'boolean'
+          ? input.requireClientAuthForMenu
+          : base.requireClientAuthForMenu,
       deadlineOverrides:
         input.deadlineOverrides && typeof input.deadlineOverrides === 'object'
           ? Object.fromEntries(
@@ -1748,6 +1752,40 @@ export class JanitouStore {
     await this.enqueuePersist();
   }
 
+  public async revokeAllClientSessions(customerId: string, keepToken?: string): Promise<number> {
+    const keepHash = keepToken ? sha256(keepToken) : undefined;
+    const before = this.clientSessions.length;
+    this.clientSessions = this.clientSessions.filter(
+      (session) => session.customerId !== customerId || (keepHash && session.tokenHash === keepHash)
+    );
+    const removed = before - this.clientSessions.length;
+    await this.enqueuePersist();
+    return removed;
+  }
+
+  public async changeClientPin(
+    customerId: string,
+    newPin: string,
+    currentToken?: string
+  ): Promise<void> {
+    const customer = this.getCustomerById(customerId);
+    if (!customer) throw new Error('ACCOUNT_NOT_FOUND');
+    const { salt, hash } = hashPin(newPin);
+    customer.pinSalt = salt;
+    customer.pinHash = hash;
+    await this.revokeAllClientSessions(customerId, currentToken);
+    this.auditLogs.unshift({
+      id: `audit-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      timestamp: new Date().toISOString(),
+      userId: customer.id,
+      userName: customer.contactName,
+      action: 'CHANGE_CLIENT_PIN',
+      entityType: 'CUSTOMER',
+      entityId: customer.id,
+    });
+    await this.enqueuePersist();
+  }
+
   public getClientAccounts(): DbCustomer[] {
     return [...this.customers].sort((left, right) =>
       (left.registeredAt || '').localeCompare(right.registeredAt || '')
@@ -2247,17 +2285,19 @@ export class JanitouStore {
     if (lunchPortions + dinnerPortions === 0) {
       const hasAlternatives = input.alternatives.some((entry) => Number(entry.portions) > 0);
       const hasExtras = input.extras.some((entry) => Number(entry.quantity) > 0);
-      if (allowEmpty && !hasAlternatives && !hasExtras) {
-        return {
-          items: [],
-          extras: [],
-          lunchPortions: 0,
-          dinnerPortions: 0,
-          mealsCount: 0,
-          totalPrice: 0,
-        };
+      if (!hasAlternatives) {
+        if (allowEmpty && !hasExtras) {
+          return {
+            items: [],
+            extras: [],
+            lunchPortions: 0,
+            dinnerPortions: 0,
+            mealsCount: 0,
+            totalPrice: 0,
+          };
+        }
+        throw new Error('QUANTITY_EMPTY');
       }
-      throw new Error('QUANTITY_EMPTY');
     }
     if (lunchPortions > 0 && !day.lunch) throw new Error('NO_LUNCH_DISH');
     if (dinnerPortions > 0 && !day.dinner) throw new Error('NO_DINNER_DISH');
@@ -2332,7 +2372,8 @@ export class JanitouStore {
       extras.push({ name: configured.name, quantity, unitPrice: configured.price });
       totalPrice += quantity * configured.price;
     }
-    totalPrice += this.settings.deliveryPrice + this.settings.packagingPrice * mealsCount;
+    const billedPackagingPortions = mealsCount > 0 ? mealsCount : alternativePortions;
+    totalPrice += this.settings.deliveryPrice + this.settings.packagingPrice * billedPackagingPortions;
 
     return { items, extras, lunchPortions, dinnerPortions, mealsCount, totalPrice };
   }
@@ -2370,7 +2411,10 @@ export class JanitouStore {
       serviceTime: priced.lunchPortions > 0 ? MealServiceTime.LUNCH : MealServiceTime.DINNER,
       status: zeroOrder ? OrderStatus.CANCELLED : OrderStatus.CONFIRMED,
       cancellationReason: zeroOrder ? 'ZERO_QUANTITY' : undefined,
-      totalPortions: priced.mealsCount,
+      totalPortions:
+        priced.mealsCount > 0
+          ? priced.mealsCount
+          : priced.items.reduce((sum, item) => sum + item.portions, 0),
       lunchPortions: priced.lunchPortions,
       dinnerPortions: priced.dinnerPortions,
       deliveryAddress: customer.deliveryAddress,
@@ -2735,7 +2779,10 @@ export class JanitouStore {
     order.extras = priced.extras;
     order.lunchPortions = priced.lunchPortions;
     order.dinnerPortions = priced.dinnerPortions;
-    order.totalPortions = priced.mealsCount;
+    order.totalPortions =
+      priced.mealsCount > 0
+        ? priced.mealsCount
+        : priced.items.reduce((sum, item) => sum + item.portions, 0);
     order.totalPrice = priced.totalPrice;
     order.supplementsCost = priced.extras.reduce(
       (sum, extra) => sum + extra.quantity * extra.unitPrice,

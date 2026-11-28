@@ -3,6 +3,7 @@ import { handleRequest } from './router.js';
 import { janitouStore } from './services/store.js';
 import { startBackupScheduler } from './services/backup.js';
 import { startMessagingDispatcher } from './services/messaging.js';
+import { startProgramOrderScheduler } from './services/program-scheduler.js';
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 4000;
 
@@ -14,6 +15,7 @@ async function main(): Promise<void> {
   await janitouStore.ready();
   if (process.env.BACKUP_ENABLED !== '0') startBackupScheduler(janitouStore);
   if (process.env.MESSAGING_ENABLED !== '0') startMessagingDispatcher(janitouStore);
+  if (process.env.PROGRAM_SCHEDULER_ENABLED !== '0') startProgramOrderScheduler(janitouStore);
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`\n======================================================`);

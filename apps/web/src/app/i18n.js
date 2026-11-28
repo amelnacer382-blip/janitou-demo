@@ -258,6 +258,7 @@
     'Sign Up — إنشاء حساب فريق': 'Sign Up — Créer un compte',
     'طلب حساب جديد (بانتظار موافقة الإدارة)': 'Demande de compte équipe (validation Admin requise)',
     'العودة إلى تسجيل الدخول': 'Retour à la connexion',
+    'حماية القائمة والأسعار بتسجيل الدخول في /client': 'Protéger menu & prix par connexion client sur /client',
     'المهام': 'Tâches',
     'التحضير J-1': 'Prép J-1',
     'الشركاء': 'Partenaires',

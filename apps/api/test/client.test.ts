@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { handleRequest } from '../src/router.js';
 import { janitouStore } from '../src/services/store.js';
+import { runProgramOrderCycle } from '../src/services/program-scheduler.js';
 
 function isoToday(): string {
   const now = new Date();
@@ -698,5 +699,182 @@ test('Client app API — public catalogue, guest checkout and ordering', async (
       }),
     }));
     assert.equal(blocked.res.status, 403);
+  });
+
+  await step('hardened client security: guest-orders PII guard, private menu lock & PIN change', async () => {
+    const clients = await json('/api/v1/simple/clients');
+    const client = clients.body.clients.find((entry: { phone: string }) => entry.phone === '0699 00 11 22');
+    assert.ok(client);
+    await json(`/api/v1/simple/clients/${client.id}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountStatus: 'ACTIVE' }),
+    });
+
+    // 1. Confirmed orders of a PIN-protected customer must NOT be exposed unauthenticated via /guest-orders
+    const leakRes = await json('/api/v1/client/guest-orders?phone=0699%2000%2011%2022');
+    assert.equal(leakRes.res.status, 200);
+    assert.equal(leakRes.body.orders.length, 0);
+
+    // 2. Private portal lock (requireClientAuthForMenu = true) blocks anonymous menu/catalogue
+    await json('/api/v1/simple/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requireClientAuthForMenu: true }),
+    });
+    const anonMenu = await fetch(`${base}/api/v1/client/menu`);
+    assert.equal(anonMenu.status, 401);
+    const anonCat = await fetch(`${base}/api/v1/client/catalogue`);
+    assert.equal(anonCat.status, 401);
+
+    // 3. Authenticated login + PIN change rejects weak PIN, revokes other sessions, allows new PIN
+    const login1 = await json('/api/v1/client/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0699 00 11 22', pin: '4321' }),
+    });
+    const login2 = await json('/api/v1/client/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0699 00 11 22', pin: '4321' }),
+    });
+    const token1 = login1.body.token as string;
+    const token2 = login2.body.token as string;
+    assert.equal((await fetch(`${base}/api/v1/client/menu`, { headers: { Authorization: `Bearer ${token1}` } })).status, 200);
+
+    const weakPin = await json('/api/v1/client/pin/change', authorized(token1, {
+      method: 'POST',
+      body: JSON.stringify({ currentPin: '4321', newPin: '1234' }),
+    }));
+    assert.equal(weakPin.res.status, 400);
+
+    const goodPin = await json('/api/v1/client/pin/change', authorized(token1, {
+      method: 'POST',
+      body: JSON.stringify({ currentPin: '4321', newPin: '8520' }),
+    }));
+    assert.equal(goodPin.res.status, 200);
+    // token2 was revoked when PIN changed
+    assert.equal((await fetch(`${base}/api/v1/client/me`, { headers: { Authorization: `Bearer ${token2}` } })).status, 401);
+
+    const relogin = await json('/api/v1/client/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0699 00 11 22', pin: '8520' }),
+    });
+    assert.equal(relogin.res.status, 200);
+
+    const logoutAll = await json('/api/v1/client/logout-all', authorized(relogin.body.token as string, {
+      method: 'POST',
+      body: '{}',
+    }));
+    assert.equal(logoutAll.res.status, 200);
+    assert.equal((await fetch(`${base}/api/v1/client/me`, { headers: { Authorization: `Bearer ${relogin.body.token as string}` } })).status, 401);
+
+    // Reset requireClientAuthForMenu back to default
+    await json('/api/v1/simple/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requireClientAuthForMenu: false }),
+    });
+  });
+
+  await step('subscriber routine UX, profile update, alternatives-only order and program scheduler', async () => {
+    const htmlRes = await fetch(`${base}/client`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.ok(html.includes('openRoutineOrder'));
+    assert.ok(html.includes('guestContactSummary'));
+    assert.ok(html.includes('openEditProfileSheet'));
+
+    const phone = '0699 00 11 77';
+    const created = await json('/api/v1/simple/clients', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contactName: 'Abonné Routine',
+        companyName: 'Clinique Test',
+        phone,
+        pin: '7391',
+        deliveryAddress: '5 Avenue Initiale, Alger',
+        subscriptionType: 'CORPORATE',
+      }),
+    });
+    assert.equal(created.res.status, 201);
+
+    const login = await json('/api/v1/client/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, pin: '7391' }),
+    });
+    assert.equal(login.res.status, 200);
+    const token = login.body.token as string;
+
+    // Profile update via PATCH /api/v1/client/me saves address once for future orders
+    const badPatch = await json('/api/v1/client/me', authorized(token, {
+      method: 'PATCH',
+      body: JSON.stringify({ deliveryAddress: 'ab' }),
+    }));
+    assert.equal(badPatch.res.status, 400);
+
+    const updatedProfile = await json('/api/v1/client/me', authorized(token, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        contactName: 'Abonné Routine Mis à Jour',
+        deliveryAddress: '12 Rue Nouvelle, Alger',
+      }),
+    }));
+    assert.equal(updatedProfile.res.status, 200);
+    assert.equal(updatedProfile.body.account.deliveryAddress, '12 Rue Nouvelle, Alger');
+
+    // Alternatives-only order from routine works
+    const menu = await json(`/api/v1/client/menu?from=${isoToday()}&to=${isoToday()}`);
+    const alt = menu.body.days[0].alternatives.find((dish: { id: string }) => dish.id === 'rec-3');
+    assert.ok(alt);
+    const altOnly = await json('/api/v1/client/orders', authorized(token, {
+      method: 'POST',
+      body: JSON.stringify({
+        date: isoToday(),
+        lunchPortions: 0,
+        dinnerPortions: 0,
+        alternatives: [{ dishId: alt.id, portions: 2 }],
+        extras: [],
+      }),
+    }));
+    assert.equal(altOnly.res.status, 201);
+    assert.equal(altOnly.body.order.totalPortions, 2);
+
+    // Program scheduler generates orders for newly published days without duplicating today
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const tomorrowIso = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+    const tomorrowMenu = await json('/api/v1/simple/menu', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: tomorrowIso,
+        lunchDishId: 'rec-1',
+        dinnerDishId: 'rec-2',
+      }),
+    });
+    assert.equal(tomorrowMenu.res.status, 201);
+
+    const tomorrowWeekday = tomorrow.getDay();
+    const entries = Array.from({ length: 7 }, (_, day) => ({
+      weekday: day,
+      lunchPortions: day === tomorrowWeekday ? 3 : 0,
+      dinnerPortions: 0,
+      lunchPackaging: 'COLLECTIVE',
+      dinnerPackaging: 'INDIVIDUAL',
+    }));
+    janitouStore.updateClientProgram(created.body.client.id, entries);
+    const generated = runProgramOrderCycle(janitouStore);
+    assert.ok(generated >= 1);
+    const ordersAfterCycle = await json('/api/v1/client/orders', authorized(token));
+    const recurringOrder = ordersAfterCycle.body.orders.find(
+      (o: { deliveryDate: string; source: string }) => o.deliveryDate === tomorrowIso && o.source === 'AUTOMATIC'
+    );
+    assert.ok(recurringOrder);
+    assert.equal(recurringOrder.totalPortions, 3);
+    assert.equal(recurringOrder.editable, true);
+    assert.equal(runProgramOrderCycle(janitouStore), 0);
   });
 });

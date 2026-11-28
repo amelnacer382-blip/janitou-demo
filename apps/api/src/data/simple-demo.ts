@@ -140,6 +140,8 @@ export interface SimpleSettings {
   offlineMaxRetries?: number;
   /** DOC-09 / BR-001: allow customer self-registration as PENDING (default false). */
   allowClientSelfRegistration?: boolean;
+  /** Require customer PIN authentication before viewing weekly menu and catalogue (private B2B portal). */
+  requireClientAuthForMenu?: boolean;
 }
 
 export const DEFAULT_SIMPLE_SETTINGS: SimpleSettings = {
@@ -161,6 +163,7 @@ export const DEFAULT_SIMPLE_SETTINGS: SimpleSettings = {
   offlineSessionTtlMinutes: 120,
   offlineMaxRetries: 5,
   allowClientSelfRegistration: false,
+  requireClientAuthForMenu: false,
 };
 
 export interface SimpleDishView {

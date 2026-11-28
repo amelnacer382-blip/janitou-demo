@@ -94,8 +94,8 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse): 
   // Apply OWASP Security Headers & Global CORS
   setSecurityHeaders(res);
 
-  // Rate Limiting Protection (300 req / min)
-  const rateLimit = checkRateLimit(req, 300, 60000);
+  // Rate Limiting Protection (1200 req / min globally; auth routes enforce stricter per-account/IP limits)
+  const rateLimit = checkRateLimit(req, 1200, 60000);
   res.setHeader('X-RateLimit-Remaining', String(rateLimit.remaining));
   if (!rateLimit.allowed) {
     sendError(res, 429, 'Too Many Requests', 'Rate limit exceeded. Please retry shortly.');

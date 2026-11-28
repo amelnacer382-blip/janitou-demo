@@ -820,6 +820,9 @@
     function updateAuthConfigUI() {
       const fr = LANG === 'fr';
       const allowReg = Boolean(state.config?.allowClientSelfRegistration);
+      const privatePortal = Boolean(state.config?.requireClientAuthForMenu);
+      const backBtn = $('#authBackBtn');
+      if (backBtn) backBtn.style.display = privatePortal && !state.account ? 'none' : '';
       const toggleBtn = $('#authRegisterToggleBtn');
       const authNote = $('#authNote');
       if (toggleBtn) {
@@ -876,6 +879,11 @@
             updateAuthUI();
           }
         }
+        updateAuthConfigUI();
+        if (state.config?.requireClientAuthForMenu && !state.account) {
+          showAuth();
+          return;
+        }
         showApp();
         await loadMenu();
       } catch (error) {
@@ -887,13 +895,18 @@
       try {
         if (!state.config) state.config = (await api('/config')).settings;
         const from = isoToday();
-        const [menuData, catalogue] = await Promise.all([
+        const isAuth = Boolean(token() && state.account);
+        const [menuData, catalogue, ordersData] = await Promise.all([
           api(`/menu?from=${from}&to=${isoAdd(from, 6)}`),
           api('/catalogue'),
+          isAuth ? api('/orders').catch(() => ({ orders: state.orders || [] })) : Promise.resolve(null),
         ]);
         state.days = menuData.days;
         state.dishes = catalogue.dishes || [];
         state.catalogueSettings = catalogue;
+        if (ordersData && Array.isArray(ordersData.orders)) {
+          state.orders = ordersData.orders;
+        }
         renderMenu();
       } catch (error) {
         $('#menuContent').innerHTML = `<div class="empty">${esc(error.message)}</div>`;
@@ -949,6 +962,7 @@
         return `<div class="empty">${fr ? 'Aucun menu publié pour le moment' : 'لا توجد قائمة منشورة حالياً'}</div>`;
       }
       const todayIso = isoToday();
+      const isAuth = Boolean(token() && state.account);
       const heroHtml = `
         <section class="catalog-hero" style="margin-bottom:14px;">
           <small>JANITOU FOOD</small>
@@ -962,6 +976,16 @@
         const dayLabel = formatDay(day.date);
         const dateLabel = formatDate(day.date);
         const isClosed = Boolean(day.closed);
+        const existingOrder = isAuth
+          ? (state.orders || []).find((o) => o.deliveryDate === day.date && o.status !== 'CANCELLED' && o.orderMode !== 'CATALOGUE')
+          : null;
+        const lunchAction = isAuth
+          ? `openRoutineOrder('${day.date}', 'LUNCH')`
+          : `openCatalogueOrder('${esc(day.lunch ? day.lunch.id : '')}', '${day.date}', 'LUNCH')`;
+        const dinnerAction = isAuth
+          ? `openRoutineOrder('${day.date}', 'DINNER')`
+          : `openCatalogueOrder('${esc(day.dinner ? day.dinner.id : '')}', '${day.date}', 'DINNER')`;
+        const canOpenRoutine = isAuth ? (!isClosed && (!existingOrder || existingOrder.editable)) : !isClosed;
 
         const lunchHtml = day.lunch ? `
           <div class="service-card">
@@ -974,8 +998,8 @@
               <div class="price-row">
                 <span class="price">${money(day.lunch.price)}</span>
               </div>
-              <button class="order-action" onclick="openCatalogueOrder('${esc(day.lunch.id)}', '${day.date}', 'LUNCH')" ${isClosed ? 'disabled' : ''}>
-                ${isClosed ? (fr ? 'Délai clos' : 'مغلق') : (fr ? 'Commander Déjeuner' : 'اطلب الغداء')}
+              <button class="order-action" onclick="${lunchAction}" ${canOpenRoutine ? '' : 'disabled'}>
+                ${isClosed ? (fr ? 'Délai clos' : 'مغلق') : (existingOrder ? (fr ? 'Modifier commande' : 'تعديل الطلب') : (fr ? 'Commander Déjeuner' : 'اطلب الغداء'))}
               </button>
             </div>
           </div>
@@ -996,8 +1020,8 @@
               <div class="price-row">
                 <span class="price">${money(day.dinner.price)}</span>
               </div>
-              <button class="order-action" onclick="openCatalogueOrder('${esc(day.dinner.id)}', '${day.date}', 'DINNER')" ${isClosed ? 'disabled' : ''}>
-                ${isClosed ? (fr ? 'Délai clos' : 'مغلق') : (fr ? 'Commander Dîner' : 'اطلب العشاء')}
+              <button class="order-action" onclick="${dinnerAction}" ${canOpenRoutine ? '' : 'disabled'}>
+                ${isClosed ? (fr ? 'Délai clos' : 'مغلق') : (existingOrder ? (fr ? 'Modifier commande' : 'تعديل الطلب') : (fr ? 'Commander Dîner' : 'اطلب العشاء'))}
               </button>
             </div>
           </div>
@@ -1018,6 +1042,7 @@
               <div class="day-info">
                 <h3>${esc(dayLabel)} <small style="color:var(--muted); font-size:0.8rem; font-weight:normal;">${esc(dateLabel)}</small></h3>
                 ${isToday ? `<span class="today-tag">${fr ? 'Aujourd’hui' : 'اليوم'}</span>` : ''}
+                ${existingOrder ? `<span class="status progress">${existingOrder.totalPortions} ${fr ? 'cmd' : 'وجبة'}</span>` : ''}
               </div>
               <span class="status ${isClosed ? 'cancel' : 'done'}">
                 ${isClosed ? (fr ? 'Délai clos' : 'انتهى وقت الطلب') : (fr ? 'Ouvert' : 'مفتوح للطلب')}
@@ -1030,7 +1055,9 @@
             ${altsCount > 0 ? `
               <div class="routine-alts">
                 <span>${ICONS.list} ${fr ? `+ ${altsCount} alternatives` : `+ ${altsCount} بدائل متاحة`}</span>
-                <small style="color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:60%;">${esc(altsSummary)}</small>
+                ${isAuth && canOpenRoutine
+                  ? `<button type="button" class="link" style="font-size:0.74rem;font-weight:800;color:var(--teal-dark);" onclick="openRoutineOrder('${day.date}')">${fr ? 'Choisir' : 'اختيار بديل'}</button>`
+                  : `<small style="color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:60%;">${esc(altsSummary)}</small>`}
               </div>
             ` : ''}
           </article>
@@ -1105,6 +1132,9 @@
       const selectedDish = dishes.find((dish) => dish.id === preselectedId);
       const isAuth = Boolean(token() && state.account);
       const contact = savedGuestContact();
+      const hasSavedContact = Boolean(
+        contact.contactName && contact.phone && contact.deliveryAddress
+      );
       const sheetTitle = selectedDish
         ? (fr ? `Commander : ${selectedDish.displayName}` : `طلب : ${selectedDish.displayName}`)
         : (fr ? 'Commander un repas' : 'اطلب وجبة');
@@ -1116,10 +1146,22 @@
               <bdi>${esc(state.account.phone)}</bdi> · <bdi>${esc(state.account.deliveryAddress)}</bdi>
             </div>
           </div>`
-        : `<div class="mini-head">${fr ? 'Informations de livraison' : 'معلومات التوصيل'}</div>
-          <div class="field"><label>${fr ? 'Nom complet' : 'الاسم'}</label><input name="contactName" maxlength="80" value="${esc(contact.contactName || '')}" required /></div>
-          <div class="field"><label>${fr ? 'Numéro de téléphone' : 'رقم الهاتف'}</label><input name="phone" type="tel" maxlength="20" value="${esc(contact.phone || '')}" required /></div>
-          <div class="field"><label>${fr ? 'Adresse de livraison' : 'عنوان التوصيل'}</label><input name="deliveryAddress" maxlength="200" value="${esc(contact.deliveryAddress || '')}" required /></div>`;
+        : `${hasSavedContact ? `
+            <div class="routine-notice-card" id="guestContactSummary" style="margin-bottom:12px; align-items:center;">
+              <div class="routine-notice-icon">${ICONS.user}</div>
+              <div class="routine-notice-text" style="flex:1;">
+                <strong>${esc(contact.contactName)}</strong>
+                <bdi>${esc(contact.phone)}</bdi> · <bdi>${esc(contact.deliveryAddress)}</bdi>
+              </div>
+              <button type="button" class="link" id="toggleGuestContactBtn" style="font-size:0.74rem;font-weight:800;white-space:nowrap;">${fr ? 'Modifier' : 'تعديل'}</button>
+            </div>` : ''}
+          <div id="guestContactFields" style="${hasSavedContact ? 'display:none;' : ''}">
+            <div class="mini-head">${fr ? 'Informations de livraison' : 'معلومات التوصيل'}</div>
+            <div class="field"><label>${fr ? 'Nom complet' : 'الاسم'}</label><input name="contactName" maxlength="80" value="${esc(contact.contactName || '')}" required /></div>
+            <div class="field"><label>${fr ? 'Numéro de téléphone' : 'رقم الهاتف'}</label><input name="phone" type="tel" maxlength="20" value="${esc(contact.phone || '')}" required /></div>
+            <div class="field"><label>${fr ? 'Adresse de livraison' : 'عنوان التوصيل'}</label><input name="deliveryAddress" maxlength="200" value="${esc(contact.deliveryAddress || '')}" required /></div>
+          </div>
+          <p class="hint" style="margin:0 0 10px;text-align:inherit;">${fr ? 'Déjà abonné ? ' : 'لديك حساب مشترك؟ '}<button type="button" class="link" onclick="closeSheet(); showAuth();">${fr ? 'Se connecter avec votre PIN' : 'سجّل الدخول برمز PIN'}</button></p>`;
       const html = `
         <form id="catalogueForm">
           ${contactSection}
@@ -1154,6 +1196,16 @@
           <button class="btn" type="submit" id="submitCatalogue">${fr ? 'Confirmer la commande' : 'تأكيد الطلب'}</button>
         </form>`;
       openSheet(sheetTitle, html);
+      const toggleGuestBtn = $('#toggleGuestContactBtn');
+      if (toggleGuestBtn) {
+        toggleGuestBtn.addEventListener('click', () => {
+          const fields = $('#guestContactFields');
+          if (!fields) return;
+          const hidden = fields.style.display === 'none';
+          fields.style.display = hidden ? 'block' : 'none';
+          toggleGuestBtn.textContent = hidden ? (fr ? 'Masquer' : 'إخفاء') : (fr ? 'Modifier' : 'تعديل');
+        });
+      }
       const updateTotal = () => {
         let portions = 0;
         let total = 0;
@@ -1252,7 +1304,19 @@
       });
     }
 
-    async function openOrder(date, existing) {
+    async function openRoutineOrder(date, preselectService) {
+      const fr = LANG === 'fr';
+      const existing = (state.orders || []).find(
+        (o) => o.deliveryDate === date && o.status !== 'CANCELLED' && o.orderMode !== 'CATALOGUE'
+      );
+      if (existing && !existing.editable) {
+        toast(fr ? 'Cette commande ne peut plus être modifiée (délai dépassé ou en préparation).' : 'لا يمكن تعديل هذا الطلب بعد إغلاق المهلة أو بدء التحضير.', true);
+        return;
+      }
+      await openOrder(date, existing || null, preselectService);
+    }
+
+    async function openOrder(date, existing, preselectService) {
       const fr = LANG === 'fr';
       let day = state.days.find((entry) => entry.date === date);
       if (!day) {
@@ -1267,14 +1331,24 @@
         }
       }
       if (!state.config) return;
-      const lunchStart = existing ? existing.lunchPortions : 0;
-      const dinnerStart = existing ? existing.dinnerPortions : 0;
+      const lunchStart = existing ? existing.lunchPortions : (preselectService === 'LUNCH' && day.lunch ? 1 : 0);
+      const dinnerStart = existing ? existing.dinnerPortions : (preselectService === 'DINNER' && day.dinner ? 1 : 0);
       const lunchPack = existing?.packaging?.lunch || 'INDIVIDUAL';
       const dinnerPack = existing?.packaging?.dinner || 'INDIVIDUAL';
       const initialAlternatives = Object.fromEntries((existing?.alternatives || []).map((entry) => [entry.dishId, entry.portions]));
       const initialExtras = Object.fromEntries((existing?.extras || []).map((entry) => [entry.name, entry.quantity]));
+      const accountCard = state.account
+        ? `<div class="routine-notice-card" style="margin-bottom:12px;">
+            <div class="routine-notice-icon">${ICONS.user}</div>
+            <div class="routine-notice-text">
+              <strong>${esc(state.account.companyName || state.account.contactName)}</strong>
+              <bdi>${esc(state.account.phone)}</bdi> · <bdi>${esc(state.account.deliveryAddress)}</bdi>
+            </div>
+          </div>`
+        : '';
       const html = `
         <form id="orderForm">
+          ${accountCard}
           <div class="mini-head">${fr ? 'Déjeuner' : 'الغداء'}</div>
           <div class="qty-row">
             <div><b>${esc(day.lunch ? day.lunch.displayName : (fr ? 'Pas de plat' : 'لا يوجد طبق'))}</b><small>${money(state.config.lunchPrice)} ${fr ? '/ repas' : 'للوجبة'}</small></div>
@@ -1363,7 +1437,8 @@
           const extra = state.config.extras.find((entry) => entry.name === name);
           return sum + (extra ? extra.price * quantity : 0);
         }, 0);
-        total += state.config.deliveryPrice + state.config.packagingPrice * meals;
+        const billedPackMeals = meals > 0 ? meals : alternativeMeals;
+        total += state.config.deliveryPrice + state.config.packagingPrice * billedPackMeals;
         $('#orderTotal').textContent = money(total);
         document.querySelectorAll('[data-extra]').forEach((stepper) => {
           const quantity = draft.extras[stepper.dataset.extra] || 0;
@@ -1387,7 +1462,7 @@
           if (stepper.dataset.service === 'lunch') draft.lunch = day.lunch ? Math.min(next, 30) : 0;
           else if (stepper.dataset.service === 'dinner') draft.dinner = day.dinner ? Math.min(next, 30) : 0;
           else if (stepper.dataset.alt) draft.alternatives[stepper.dataset.alt] = Math.min(next, 20);
-          else if (stepper.dataset.extra) draft.extras[stepper.dataset.extra] = Math.min(next, draft.lunch + draft.dinner);
+          else if (stepper.dataset.extra) draft.extras[stepper.dataset.extra] = Math.min(next, Math.max(1, draft.lunch + draft.dinner + Object.values(draft.alternatives).reduce((s, n) => s + n, 0)));
           span.textContent = String(
             stepper.dataset.service === 'lunch' ? draft.lunch :
             stepper.dataset.service === 'dinner' ? draft.dinner :
@@ -1400,7 +1475,8 @@
 
       $('#orderForm').addEventListener('submit', async (event) => {
         event.preventDefault();
-        if (draft.lunch + draft.dinner === 0) { toast(fr ? 'Choisissez au moins un repas (déjeuner ou dîner)' : 'اختر وجبة غداء أو عشاء', true); return; }
+        const altTotal = Object.values(draft.alternatives).reduce((s, n) => s + n, 0);
+        if (draft.lunch + draft.dinner + altTotal === 0) { toast(fr ? 'Choisissez au moins un repas ou une alternative' : 'اختر وجبة غداء أو عشاء أو بديلاً واحداً على الأقل', true); return; }
         const form = event.target;
         const submit = $('#submitOrder');
         submit.disabled = true;
@@ -1608,6 +1684,10 @@
           <div class="routine-notice-text">
             <strong>${fr ? 'Planification automatique sur 7 jours' : 'برمجة وتوليد تلقائي للـ 7 أيام القادمة'}</strong>
             ${fr ? 'Ajustez les portions souhaitées pour chaque jour. Les commandes sont générées et cuisinées automatiquement. Vous pouvez modifier ce programme à tout moment.' : 'حدّد كميات الغداء والعشاء لكل يوم. بعد الحفظ تُنشأ الطلبات تلقائياً لليوم والستة أيام القادمة وتُحضّر دون انقطاع.'}
+            <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="link" style="font-size:0.74rem;font-weight:800;" onclick="applyDailyRoutineToWeek(true)">${fr ? 'Appliquer Dimanche à Dim–Jeu' : 'نسخ الأحد إلى (الأحد–الخميس)'}</button>
+              <button type="button" class="link" style="font-size:0.74rem;font-weight:800;" onclick="applyDailyRoutineToWeek(false)">${fr ? 'Appliquer à toute la semaine' : 'تعميم على كامل الأسبوع'}</button>
+            </div>
           </div>
         </div>
         ${rows}
@@ -1770,8 +1850,91 @@
           <p class="hint" style="text-align:inherit;margin:0;">${fr ? 'Statut du compte' : 'حالة الحساب'} : <b>${esc(statusLabels[status] || status)}</b></p>
         </div>
         <button class="btn" onclick="go('program')" style="margin-bottom:8px;">${fr ? 'Gérer mon Programme Hebdo' : 'إدارة البرنامج الأسبوعي'}</button>
-        <button class="btn secondary" onclick="go('orders')">${fr ? 'Mes Commandes' : 'طلباتي'}</button>
+        <button class="btn secondary" style="margin-bottom:8px;" onclick="go('orders')">${fr ? 'Mes Commandes' : 'طلباتي'}</button>
+        <button class="btn secondary" style="margin-bottom:8px;" onclick="openEditProfileSheet()">${fr ? 'Modifier mes coordonnées / adresse' : 'تعديل الاسم وعنوان التوصيل'}</button>
+        <button class="btn secondary" style="margin-bottom:8px;" onclick="openChangePinSheet()">${fr ? 'Changer mon code PIN' : 'تغيير رمز الدخول (PIN)'}</button>
+        <button class="btn danger" onclick="logoutAllClientDevices()">${fr ? 'Déconnecter tous mes appareils' : 'قطع كل الجلسات النشطة'}</button>
       `;
+    }
+
+    function applyDailyRoutineToWeek(workdaysOnly) {
+      if (!state.program || !state.program.length) return;
+      const source = state.program.find((item) => item.weekday === 0) || state.program[0];
+      for (const entry of state.program) {
+        if (workdaysOnly && (entry.weekday === 5 || entry.weekday === 6)) continue;
+        entry.lunchPortions = source.lunchPortions;
+        entry.dinnerPortions = source.dinnerPortions;
+        entry.lunchPackaging = source.lunchPackaging;
+        entry.dinnerPackaging = source.dinnerPackaging;
+      }
+      renderProgram();
+      toast(LANG === 'fr' ? 'Routine appliquée — pensez à enregistrer' : 'تم تطبيق الروتين — اضغط حفظ البرنامج للتأكيد');
+    }
+
+    function openEditProfileSheet() {
+      const fr = LANG === 'fr';
+      if (!state.account) return;
+      openSheet(fr ? 'Mes coordonnées de livraison' : 'بيانات التوصيل المحفوظة', `
+        <form id="editProfileForm">
+          <div class="field"><label>${fr ? 'Nom du contact' : 'الاسم الكامل'}</label><input name="contactName" maxlength="80" value="${esc(state.account.contactName || '')}" required /></div>
+          <div class="field"><label>${fr ? 'Adresse de livraison' : 'عنوان التوصيل'}</label><input name="deliveryAddress" maxlength="200" value="${esc(state.account.deliveryAddress || '')}" required /></div>
+          <button class="btn" type="submit">${fr ? 'Enregistrer' : 'حفظ التعديلات'}</button>
+        </form>`);
+      $('#editProfileForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          const res = await api('/me', {
+            method: 'PATCH',
+            body: JSON.stringify({
+              contactName: String(fd.get('contactName') || '').trim(),
+              deliveryAddress: String(fd.get('deliveryAddress') || '').trim(),
+            }),
+          });
+          state.account = res.account;
+          renderAccount();
+          closeSheet();
+          toast(fr ? 'Coordonnées mises à jour' : 'تم تحديث بيانات التوصيل');
+        } catch (err) { toast(err.message, true); }
+      });
+    }
+
+    function openChangePinSheet() {
+      const fr = LANG === 'fr';
+      openSheet(fr ? 'Changer mon code PIN' : 'تغيير رمز الدخول', `
+        <form id="changePinForm">
+          <div class="field"><label>${fr ? 'Code PIN actuel (4 chiffres)' : 'رمز الدخول الحالي'}</label><input type="password" name="currentPin" inputmode="numeric" maxlength="4" pattern="\\d{4}" required /></div>
+          <div class="field"><label>${fr ? 'Nouveau code PIN (4 chiffres)' : 'رمز الدخول الجديد (4 أرقام)'}</label><input type="password" name="newPin" inputmode="numeric" maxlength="4" pattern="\\d{4}" required /></div>
+          <button class="btn" type="submit">${fr ? 'Mettre à jour le PIN' : 'حفظ الرمز الجديد'}</button>
+        </form>`);
+      $('#changePinForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await api('/pin/change', {
+            method: 'POST',
+            body: JSON.stringify({
+              currentPin: String(fd.get('currentPin') || '').trim(),
+              newPin: String(fd.get('newPin') || '').trim(),
+            }),
+          });
+          toast(fr ? 'Code PIN mis à jour & autres appareils déconnectés' : 'تم تغيير الرمز وتأمين الجلسة');
+          closeSheet();
+        } catch (err) { toast(err.message, true); }
+      });
+    }
+
+    async function logoutAllClientDevices() {
+      const fr = LANG === 'fr';
+      try {
+        await api('/logout-all', { method: 'POST', body: '{}' });
+        localStorage.removeItem(TOKEN_KEY);
+        state.account = null;
+        updateAuthUI();
+        updateAuthConfigUI();
+        toast(fr ? 'Toutes les sessions ont été fermées' : 'تم قطع جميع الجلسات');
+        showAuth();
+      } catch (err) { toast(err.message, true); }
     }
 
     function distributionLabel(type) {
@@ -2129,7 +2292,9 @@
         state.account = data.account;
         state.config = (await api('/config')).settings;
         updateAuthUI();
+        updateAuthConfigUI();
         showApp();
+        void loadMenu();
         go('program');
         await loadProgram();
         void flushPending();

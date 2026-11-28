@@ -681,6 +681,7 @@
             <div class="field"><label>صلاحية الطلب المؤقت دون اتصال (دقائق)</label><input type="number" name="offlineSessionTtlMinutes" min="5" max="1440" required></div>
             <div class="field"><label>الحد الأقصى لمحاولات الإرسال</label><input type="number" name="offlineMaxRetries" min="1" max="20" required></div>
             <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:0.82rem;"><input type="checkbox" name="allowClientSelfRegistration" style="width:auto;" /> السماح بتسجيل العملاء الذاتي في /client</label>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:0.82rem;"><input type="checkbox" name="requireClientAuthForMenu" style="width:auto;" /> حماية القائمة والأسعار بتسجيل الدخول في /client</label>
           </div>
           <button class="btn" type="submit">حفظ الإعدادات</button>
         </form>
@@ -1791,6 +1792,9 @@
       if (form.elements.allowClientSelfRegistration) {
         form.elements.allowClientSelfRegistration.checked = Boolean(state.settings.allowClientSelfRegistration);
       }
+      if (form.elements.requireClientAuthForMenu) {
+        form.elements.requireClientAuthForMenu.checked = Boolean(state.settings.requireClientAuthForMenu);
+      }
       if (form.elements.closedDates) {
         form.elements.closedDates.value = (state.settings.closedDates || []).join(', ');
       }
@@ -1831,6 +1835,7 @@
         offlineSessionTtlMinutes: Number(form.elements.offlineSessionTtlMinutes?.value || 120),
         offlineMaxRetries: Number(form.elements.offlineMaxRetries?.value || 5),
         allowClientSelfRegistration: Boolean(form.elements.allowClientSelfRegistration?.checked),
+        requireClientAuthForMenu: Boolean(form.elements.requireClientAuthForMenu?.checked),
         extras,
       };
     }
