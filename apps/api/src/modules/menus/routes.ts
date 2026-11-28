@@ -17,7 +17,7 @@ export async function handleMenuRoutes(
       return true;
     }
     if (method === 'PUT') {
-      if (!checkRoleAccess(req, ['ADMIN', 'OPERATIONS_MANAGER'])) {
+      if (!checkRoleAccess(req, ['ADMIN', 'OPERATIONS_MANAGER', 'QUALITY_MANAGER'])) {
         sendError(res, 403, 'Forbidden', 'Modification des règles réservée aux administrateurs.');
         return true;
       }

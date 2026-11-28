@@ -930,7 +930,7 @@ export async function handleSimpleRoutes(
   }
 
   if (pathname === '/api/v1/simple/notifications' && method === 'GET') {
-    sendJson(res, 200, { notifications: janitouStore.getStaffNotifications() });
+    sendJson(res, 200, { notifications: janitouStore.getStaffNotifications(staff.role) });
     return true;
   }
 
@@ -950,6 +950,9 @@ export async function handleSimpleRoutes(
     'PURCHASING_MANAGER',
     'PACKING_LOGISTICS',
     'DELIVERY_DRIVER',
+    'FINANCE_MANAGER',
+    'QUALITY_MANAGER',
+    'CUSTOMER_SUPPORT',
   ] as const;
 
   const staffUserView = (user: {
@@ -958,6 +961,7 @@ export async function handleSimpleRoutes(
     fullName: string;
     phone?: string;
     role: string;
+    permissionOverrides?: { allow?: string[]; deny?: string[] };
     isActive: boolean;
     createdAt: string;
   }) => ({
@@ -966,9 +970,25 @@ export async function handleSimpleRoutes(
     fullName: user.fullName,
     phone: user.phone,
     role: user.role,
+    permissionOverrides: user.permissionOverrides,
     isActive: user.isActive,
     createdAt: user.createdAt,
   });
+
+  const parseOverrides = (
+    raw: unknown
+  ): { allow?: string[]; deny?: string[] } | undefined => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const obj = raw as { allow?: unknown; deny?: unknown };
+    const clean = (arr: unknown): string[] | undefined =>
+      Array.isArray(arr)
+        ? Array.from(new Set(arr.map((v) => sanitizeString(String(v))).filter(Boolean))).slice(0, 30)
+        : undefined;
+    const allow = clean(obj.allow);
+    const deny = clean(obj.deny);
+    if ((!allow || allow.length === 0) && (!deny || deny.length === 0)) return undefined;
+    return { allow: allow || [], deny: deny || [] };
+  };
 
   if (pathname === '/api/v1/simple/users') {
     if (method === 'GET') {
@@ -976,7 +996,14 @@ export async function handleSimpleRoutes(
       return true;
     }
     if (method === 'POST') {
-      let body: { email?: string; fullName?: string; phone?: string; role?: string; password?: string };
+      let body: {
+        email?: string;
+        fullName?: string;
+        phone?: string;
+        role?: string;
+        password?: string;
+        permissionOverrides?: unknown;
+      };
       try {
         body = await readJsonBody(req);
       } catch {
@@ -988,6 +1015,7 @@ export async function handleSimpleRoutes(
       const phone = body.phone ? sanitizeString(body.phone).slice(0, 30) : undefined;
       const role = staffRoleValues.find((value) => value === body.role);
       const password = String(body.password || '');
+      const permissionOverrides = parseOverrides(body.permissionOverrides);
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
         sendError(res, 400, 'Validation Error', 'Email invalide.');
         return true;
@@ -1005,7 +1033,10 @@ export async function handleSimpleRoutes(
         return true;
       }
       try {
-        const user = janitouStore.createStaffUser({ email, fullName, phone, role, password }, staff);
+        const user = janitouStore.createStaffUser(
+          { email, fullName, phone, role, password, permissionOverrides },
+          staff
+        );
         sendJson(res, 201, { user: staffUserView(user) });
       } catch (error) {
         if (error instanceof Error && error.message === 'EMAIL_EXISTS') {
@@ -1026,6 +1057,7 @@ export async function handleSimpleRoutes(
       role?: string;
       isActive?: boolean;
       password?: string;
+      permissionOverrides?: unknown;
     };
     try {
       body = await readJsonBody(req);
@@ -1034,7 +1066,10 @@ export async function handleSimpleRoutes(
       return true;
     }
     const changesSecurity =
-      body.role !== undefined || body.password !== undefined || body.isActive !== undefined;
+      body.role !== undefined ||
+      body.password !== undefined ||
+      body.isActive !== undefined ||
+      body.permissionOverrides !== undefined;
     if (changesSecurity && !reauthenticate(req, staff)) {
       sendError(
         res,
@@ -1077,6 +1112,9 @@ export async function handleSimpleRoutes(
         return true;
       }
       patch.password = body.password;
+    }
+    if (body.permissionOverrides !== undefined) {
+      patch.permissionOverrides = parseOverrides(body.permissionOverrides);
     }
     try {
       const user = janitouStore.updateStaffUser(staffUserMatch[1], patch, staff);

@@ -1952,7 +1952,22 @@
       PURCHASING_MANAGER: 'مسؤول المشتريات',
       PACKING_LOGISTICS: 'تغليف وتوزيع',
       DELIVERY_DRIVER: 'سائق توصيل',
+      FINANCE_MANAGER: 'مسؤول المالية',
+      QUALITY_MANAGER: 'مسؤول الجودة',
+      CUSTOMER_SUPPORT: 'خدمة العملاء',
     };
+
+    const OVERRIDE_PERMS = [
+      ['customers.write', 'تعديل العملاء'],
+      ['menus.write', 'تعديل القوائم'],
+      ['orders.write', 'تعديل الطلبات'],
+      ['production.write', 'الإنتاج'],
+      ['purchasing.write', 'المشتريات'],
+      ['delivery.write', 'التوصيل'],
+      ['accounting.write', 'المالية'],
+      ['approvals.write', 'الاعتمادات'],
+      ['analytics.read', 'التقارير'],
+    ];
 
     async function loadUsers() {
       try {
@@ -1988,26 +2003,51 @@
       const options = Object.entries(USER_ROLE_LABELS)
         .map(([value, label]) => `<option value="${value}" ${user && user.role === value ? 'selected' : ''}>${esc(label)}</option>`)
         .join('');
+      const currentAllow = new Set((user && user.permissionOverrides && user.permissionOverrides.allow) || []);
+      const currentDeny = new Set((user && user.permissionOverrides && user.permissionOverrides.deny) || []);
+      const permsHtml = OVERRIDE_PERMS.map(([perm, label]) => {
+        const mode = currentDeny.has(perm) ? 'deny' : currentAllow.has(perm) ? 'allow' : 'default';
+        return `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; font-size:0.78rem;">
+            <span>${esc(label)}</span>
+            <select class="perm-override-select" data-perm="${esc(perm)}" style="width:auto; padding:3px 6px; font-size:0.74rem;">
+              <option value="default" ${mode === 'default' ? 'selected' : ''}>افتراضي</option>
+              <option value="allow" ${mode === 'allow' ? 'selected' : ''}>سماح إضافي</option>
+              <option value="deny" ${mode === 'deny' ? 'selected' : ''}>منع</option>
+            </select>
+          </div>`;
+      }).join('');
       const body = `
         <form id="userForm">
           <div class="field"><label>الاسم الكامل</label><input id="userFullName" required minlength="2" maxlength="80" value="${user ? esc(user.fullName) : ''}" /></div>
           <div class="field"><label>البريد الإلكتروني</label><input id="userEmail" type="email" required ${isEdit ? 'disabled' : ''} value="${user ? esc(user.email) : ''}" /></div>
           <div class="field"><label>الدور</label><select id="userRole" required>${options}</select></div>
+          <details style="margin:10px 0; border:1px solid var(--line); border-radius:10px; padding:8px 10px;">
+            <summary style="cursor:pointer; font-size:0.8rem; font-weight:700;">صلاحيات مخصصة (اختياري)</summary>
+            <div style="margin-top:8px;">${permsHtml}</div>
+          </details>
           <div class="field"><label>${isEdit ? 'كلمة مرور جديدة (اختياري)' : 'كلمة المرور'}</label><div class="password-wrapper"><input id="userPassword" type="password" minlength="8" ${isEdit ? '' : 'required'} placeholder="8 أحرف على الأقل" /><button type="button" class="password-toggle-btn" onclick="togglePasswordVisibility('userPassword', this)" aria-label="إظهار / إخفاء"><svg viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
           ${isEdit ? `<label style="display:flex; align-items:center; gap:10px; margin:12px 0; font-size:0.82rem;"><input id="userActive" type="checkbox" style="width:auto;" ${user.isActive ? 'checked' : ''} /> الحساب نشط</label>` : ''}
           <button class="btn" type="submit">${isEdit ? 'حفظ التعديلات' : 'إنشاء المستخدم'}</button>
         </form>
         ${isEdit ? `<button class="btn secondary" id="revokeUserSessions" style="margin-top:8px;">قطع كل جلسات هذا المستخدم</button>` : ''}
-        <p class="muted" style="margin-top:10px;">أي تغيير للدور أو كلمة المرور يلغي جلسات المستخدم فوراً.</p>
+        <p class="muted" style="margin-top:10px;">أي تغيير للدور أو الصلاحيات أو كلمة المرور يلغي جلسات المستخدم فوراً.</p>
       `;
       openSheet(isEdit ? 'تعديل مستخدم' : 'مستخدم جديد', body);
       const form = $('#userForm');
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
+        const allow = [];
+        const deny = [];
+        document.querySelectorAll('.perm-override-select').forEach((sel) => {
+          if (sel.value === 'allow') allow.push(sel.dataset.perm);
+          if (sel.value === 'deny') deny.push(sel.dataset.perm);
+        });
         const payload = {
           fullName: $('#userFullName').value.trim(),
           role: $('#userRole').value,
           password: $('#userPassword').value,
+          permissionOverrides: (allow.length || deny.length) ? { allow, deny } : { allow: [], deny: [] },
         };
         if (!payload.password) delete payload.password;
         if (isEdit) payload.isActive = $('#userActive').checked;
@@ -2538,6 +2578,9 @@
       PURCHASING_MANAGER: 'مسؤول المشتريات',
       PACKING_LOGISTICS: 'مسؤول التغليف والتوزيع',
       DELIVERY_DRIVER: 'سائق توصيل',
+      FINANCE_MANAGER: 'مسؤول المالية',
+      QUALITY_MANAGER: 'مسؤول الجودة',
+      CUSTOMER_SUPPORT: 'خدمة العملاء',
     };
 
     function applyRole() {

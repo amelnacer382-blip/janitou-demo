@@ -238,10 +238,206 @@ test('Phase 2 — Advanced Modules & Automation Suite', async (t) => {
     assert.ok(verification.totalEntries >= 2);
   }
 
+  // 7. Dynamic Saturday Rule Configuration (02)
+  {
+    const saturday = '2026-11-28'; // Saturday
+    janitouStore.createMealPlan({
+      date: saturday,
+      serviceTime: MealServiceTime.LUNCH,
+      mainCourseRecipeId: janitouStore.getRecipes()[0].id,
+    });
+    janitouStore.updateAdvancedRules({ saturdayMaxPrepMinutes: 20 });
+    const warnRes = await fetch(`${base}/api/v1/meal-plans/validate-rules`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(warnRes.status, 200);
+    const warnBody = (await warnRes.json()) as { violations: Array<{ ruleName: string }> };
+    assert.ok(Array.isArray(warnBody.violations));
+    assert.ok(warnBody.violations.some((v) => v.ruleName === 'SAMEDI_REPAS_FACILE'));
+
+    janitouStore.updateAdvancedRules({ saturdayMaxPrepMinutes: 120 });
+    const passRes = await fetch(`${base}/api/v1/meal-plans/validate-rules`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(passRes.status, 200);
+    const passBody = (await passRes.json()) as { violations: Array<{ ruleName: string }> };
+    assert.equal(
+      passBody.violations.some((v) => v.ruleName === 'SAMEDI_REPAS_FACILE'),
+      false
+    );
+  }
+
+  // 8. 9 Staff Roles + Fine-Grained Permission Overrides (07)
+  {
+    const finUser = janitouStore.createStaffUser({
+      email: `fin-${Date.now()}@janitou.dz`,
+      fullName: 'Responsable Finance Test',
+      phone: '0551 11 22 33',
+      role: 'FINANCE_MANAGER',
+      password: 'Finance@2026',
+    });
+    const drvUser = janitouStore.createStaffUser({
+      email: `drv-${Date.now()}@janitou.dz`,
+      fullName: 'Chauffeur Réel Karim',
+      phone: '0552 33 44 55',
+      role: 'DELIVERY_DRIVER',
+      password: 'Driver@2026',
+    });
+    const supUser = janitouStore.createStaffUser({
+      email: `sup-${Date.now()}@janitou.dz`,
+      fullName: 'Support Client Test',
+      role: 'CUSTOMER_SUPPORT',
+      password: 'Support@2026',
+      permissionOverrides: { allow: ['accounting.read'], deny: ['customers.write'] },
+    });
+
+    const finToken = await login(base, finUser.email, 'Finance@2026');
+    const supToken = await login(base, supUser.email, 'Support@2026');
+
+    const finLedgerRes = await fetch(`${base}/api/v1/accounting/ledger`, {
+      headers: { Authorization: `Bearer ${finToken}` },
+    });
+    assert.equal(finLedgerRes.status, 200);
+
+    // Override allow: accounting.read works; deny: customers.write blocks POST /customers
+    const supInvRes = await fetch(`${base}/api/v1/accounting/invoices`, {
+      headers: { Authorization: `Bearer ${supToken}` },
+    });
+    assert.equal(supInvRes.status, 200);
+    const supDenyRes = await fetch(`${base}/api/v1/customers`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${supToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contactName: 'Test', phone: '0550112233', deliveryAddress: 'Alger' }),
+    });
+    assert.equal(supDenyRes.status, 403);
+
+    // Real driver assignment on Delivery Optimization
+    const optRes = await fetch(`${base}/api/v1/delivery/optimize-runs`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ date: '2026-04-06', serviceTime: MealServiceTime.LUNCH, persist: true }),
+    });
+    assert.equal(optRes.status, 200);
+    const optBody = (await optRes.json()) as {
+      optimization: { optimizedRuns: Array<{ driverName: string }> };
+    };
+    if (optBody.optimization.optimizedRuns.length > 0) {
+      assert.notEqual(optBody.optimization.optimizedRuns[0].driverName, 'Chauffeur Assigné');
+      assert.equal(optBody.optimization.optimizedRuns[0].driverName, drvUser.fullName);
+    }
+  }
+
+  // 9. Multi-Level Approval Workflow (03) & Shortage Auto-Substitution (04)
+  {
+    const finToken = await login(base, 'ops@janitou.dz', 'Ops@2026');
+    const createApr = await fetch(`${base}/api/v1/approvals`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${chefToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entityType: 'CONTRACT_EXCEPTION',
+        entityId: 'cust-1',
+        title: 'Extension horaire exceptionnelle',
+        reason: 'Livraison événementielle',
+        amountDzd: 65000,
+      }),
+    });
+    assert.equal(createApr.status, 201);
+    const { approval } = (await createApr.json()) as { approval: { id: string; status: string } };
+    assert.equal(approval.status, 'PENDING');
+
+    const s1 = await fetch(`${base}/api/v1/approvals/${approval.id}/review`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${finToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'APPROVE', notes: 'OK N1' }),
+    });
+    assert.equal(s1.status, 200);
+    assert.equal(((await s1.json()) as { approval: { status: string } }).approval.status, 'STAGE_1_APPROVED');
+
+    const s2 = await fetch(`${base}/api/v1/approvals/${approval.id}/review`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ decision: 'APPROVE', notes: 'OK Direction' }),
+    });
+    assert.equal(s2.status, 200);
+    assert.equal(((await s2.json()) as { approval: { status: string } }).approval.status, 'APPROVED');
+
+    const subRes = await fetch(`${base}/api/v1/production/shortages/apply-substitutions`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ date: '2026-04-06', serviceTime: MealServiceTime.LUNCH }),
+    });
+    assert.equal(subRes.status, 200);
+  }
+
+  // 10. All 45 Reports + WhatsApp Invoice/Program + Concurrent Stress (01, 06, 08, 09)
+  {
+    const catRes = await fetch(`${base}/api/v1/reports`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(catRes.status, 200);
+    const { reports } = (await catRes.json()) as { reports: Array<{ id: number }> };
+    assert.equal(reports.length, 45);
+
+    const r43 = await fetch(`${base}/api/v1/reports/43`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(r43.status, 200);
+    const r43Body = (await r43.json()) as { report: { reportNumber: number; title: string } };
+    assert.equal(r43Body.report.reportNumber, 43);
+
+    const custId = janitouStore.getCustomers()[0]?.id;
+    if (custId) {
+      const waProg = await fetch(`${base}/api/v1/customers/${custId}/send-program-whatsapp`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({}),
+      });
+      assert.equal(waProg.status, 200);
+    }
+
+    const invId = janitouStore.getInvoices()[0]?.id;
+    if (invId) {
+      const waInv = await fetch(`${base}/api/v1/accounting/invoices/${invId}/send-whatsapp`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      assert.equal(waInv.status, 200);
+    }
+
+    // Concurrent load test (20 parallel ledger-generating payments + verify integrity)
+    if (custId) {
+      const burst = Array.from({ length: 20 }, (_, i) =>
+        fetch(`${base}/api/v1/accounting/payments`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({
+            customerId: custId,
+            amount: 500 + i,
+            paymentMethod: 'BANK_TRANSFER',
+            notes: `Stress burst #${i}`,
+          }),
+        })
+      );
+      const responses = await Promise.all(burst);
+      assert.ok(responses.every((r) => r.status === 201));
+    }
+
+    const verifyAfter = await fetch(`${base}/api/v1/accounting/ledger/verify`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const verifyBody = (await verifyAfter.json()) as {
+      verification: { isValid: boolean; chainIntact: boolean; totalEntries: number };
+    };
+    assert.equal(verifyBody.verification.isValid, true);
+    assert.equal(verifyBody.verification.chainIntact, true);
+    assert.ok(verifyBody.verification.totalEntries >= 20);
+  }
+
   // Cleanup store state
   janitouStore.updateAdvancedRules({
     maxPastaPerWeek: 1,
     allowSameDayFries: false,
     allowSameDayMincedMeat: false,
+    saturdayMaxPrepMinutes: 45,
   });
 });

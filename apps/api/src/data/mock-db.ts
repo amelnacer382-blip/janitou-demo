@@ -108,7 +108,10 @@ export type StaffRole =
   | 'CHEF_KITCHEN'
   | 'PURCHASING_MANAGER'
   | 'PACKING_LOGISTICS'
-  | 'DELIVERY_DRIVER';
+  | 'DELIVERY_DRIVER'
+  | 'FINANCE_MANAGER'
+  | 'QUALITY_MANAGER'
+  | 'CUSTOMER_SUPPORT';
 
 export interface DbStaffUser {
   id: string;
@@ -116,6 +119,10 @@ export interface DbStaffUser {
   fullName: string;
   phone?: string;
   role: StaffRole;
+  permissionOverrides?: {
+    allow?: string[];
+    deny?: string[];
+  };
   passwordSalt: string;
   passwordHash: string;
   isActive: boolean;
@@ -213,6 +220,9 @@ export interface DbNotification {
   audience: 'CLIENT' | 'STAFF';
   customerId?: string;
   type: string;
+  severity?: 'INFO' | 'WARNING' | 'CRITICAL';
+  targetRoles?: StaffRole[];
+  suggestedAction?: string;
   data: Record<string, string | number>;
   createdAt: string;
   readAt?: string;
@@ -485,6 +495,28 @@ export interface DbPasswordResetToken {
   codeHash: string;
   expiresAt: string;
   usedAt?: string;
+}
+
+export interface DbApprovalRequest {
+  id: string;
+  entityType: 'INVOICE_DISCOUNT' | 'PURCHASE_ORDER' | 'SHORTAGE_OVERRIDE' | 'CONTRACT_EXCEPTION' | 'CREDIT_LIMIT';
+  entityId: string;
+  requestType: string;
+  title: string;
+  reason: string;
+  amountDzd?: number;
+  payload?: Record<string, unknown>;
+  requestedBy: string;
+  requestedByName: string;
+  requestedAt: string;
+  status: 'PENDING' | 'STAGE_1_APPROVED' | 'APPROVED' | 'REJECTED';
+  stage1By?: string;
+  stage1ByName?: string;
+  stage1At?: string;
+  finalBy?: string;
+  finalByName?: string;
+  finalAt?: string;
+  decisionNotes?: string;
 }
 
 // Initial Realistic Seed Data for JANITOU FOOD

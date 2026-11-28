@@ -1059,10 +1059,11 @@
                   <th>Montant Total (DZD)</th>
                   <th>Encaissé (DZD)</th>
                   <th>Statut</th>
+                  <th class="no-print">Actions</th>
                 </tr>
               </thead>
               <tbody id="billingInvoicesTableBody">
-                <tr><td colspan="7" style="text-align:center;">Chargement...</td></tr>
+                <tr><td colspan="8" style="text-align:center;">Chargement...</td></tr>
               </tbody>
             </table>
           </div>
@@ -1254,8 +1255,8 @@
       <section id="tab-reports" class="tab-section">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
           <div>
-            <h2 style="font-size:1.25rem; font-weight:800;">Les 14 Rapports Essentiels Officiels (Phase 1)</h2>
-            <p style="color:var(--color-slate-500); font-size:0.85rem;">Indicateurs nominatifs, états financiers, production, distribution et audit</p>
+            <h2 style="font-size:1.25rem; font-weight:800;">Les 45 Rapports Officiels & Analytiques</h2>
+            <p style="color:var(--color-slate-500); font-size:0.85rem;">Indicateurs nominatifs, production, distribution, finance SHA-256, qualité & gouvernance</p>
           </div>
         </div>
 
@@ -1421,6 +1422,7 @@
               <option value="LUNCH">Déjeuner (Midi)</option>
               <option value="DINNER">Dîner (Soir)</option>
             </select>
+            <button class="btn-action btn-action-secondary" onclick="refreshPhase2LiveDeliveryStatus()">Actualiser Suivi Temps Réel</button>
             <button class="btn-action btn-action-primary" onclick="runPhase2DeliveryOptimization()"><svg class="btn-icon-svg" viewBox="0 0 24 24"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg> Optimiser les Tournées</button>
           </div>
         </div>
@@ -1431,6 +1433,7 @@
             Cliquez sur « Optimiser les Tournées » pour exécuter le calcul de dispatch intelligent.
           </div>
         </div>
+        <div id="p2LiveDeliveryTrackingBox" style="margin-top:18px;"></div>
       </section>
 
       <!-- ============================================== -->
@@ -1608,6 +1611,28 @@
               <button class="btn-action" style="background:#b91c1c; color:#fff;" onclick="activateDashEmergency()">Activer Urgence</button>
             </div>
             <div id="dashEmergencyList" style="font-size:0.82rem; color:var(--color-slate-700);">Chargement...</div>
+          </div>
+
+          <!-- Workflow d'Approbation Multi-Niveaux (Phase 2 - 03) -->
+          <div class="glass-card" style="padding:18px;">
+            <div class="card-header-bar" style="padding:0 0 12px; margin-bottom:12px;">
+              <div>
+                <div class="card-heading">Approbations Multi-Niveaux (Phase 2)</div>
+                <div class="card-subheading">Exceptions commerciales, remises & dépassements (Validation N1 → N2)</div>
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+              <select id="dashAprEntityType" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.8rem;">
+                <option value="CONTRACT_EXCEPTION">Exception Contrat</option>
+                <option value="INVOICE_DISCOUNT">Remise Facture</option>
+                <option value="PURCHASE_ORDER">Achat Express</option>
+                <option value="SHORTAGE_OVERRIDE">Dérogation Pénurie</option>
+              </select>
+              <input id="dashAprTitle" placeholder="Objet de la demande" style="flex:1; min-width:140px; padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.8rem;" />
+              <input id="dashAprAmount" type="number" placeholder="Montant DZD" style="width:110px; padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.8rem;" />
+              <button class="btn-action btn-action-primary" onclick="createDashApproval()">+ Demander Approbation</button>
+            </div>
+            <div id="dashApprovalsList" style="font-size:0.82rem; color:var(--color-slate-700);">Chargement...</div>
           </div>
         </div>
       </section>
@@ -2476,6 +2501,7 @@
             <td class="no-print" style="white-space:nowrap;">
               <button class="btn-action btn-action-primary" style="padding:4px 8px; font-size:0.75rem;" onclick="openPaymentModal('${c.id}')">+ Encaisser</button>
               <button class="btn-action btn-action-secondary" style="padding:4px 8px; font-size:0.75rem;" onclick="openStatementModal('${c.id}')">Relevé</button>
+              <button class="btn-action btn-action-secondary" style="padding:4px 8px; font-size:0.75rem; color:#047857;" onclick="sendCustomerProgramWhatsApp('${c.id}')">WA Menu</button>
             </td>
           </tr>
         `;
@@ -2493,9 +2519,36 @@
             <td><strong>${i.totalAmount.toLocaleString('fr-DZ')} DZD</strong></td>
             <td>${i.paidAmount.toLocaleString('fr-DZ')} DZD</td>
             <td><span class="chip chip-${i.status === 'PAID' ? 'success' : (i.status === 'PARTIALLY_PAID' ? 'production' : 'danger')}">${i.status}</span></td>
+            <td class="no-print"><button class="btn-action btn-action-secondary" style="padding:4px 8px; font-size:0.74rem; color:#047857;" onclick="sendInvoiceWhatsApp('${i.id}')">WhatsApp Facture</button></td>
           </tr>
         `;
       }).join('');
+    }
+
+    async function sendInvoiceWhatsApp(invoiceId) {
+      try {
+        const res = await fetch(`${API}/accounting/invoices/${encodeURIComponent(invoiceId)}/send-whatsapp`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Envoi WhatsApp impossible');
+        showToast('Facture mise en file WhatsApp avec succès !');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    async function sendCustomerProgramWhatsApp(customerId) {
+      try {
+        const res = await fetch(`${API}/customers/${encodeURIComponent(customerId)}/send-program-whatsapp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ startDate: getTodayIso() })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Envoi WhatsApp impossible');
+        showToast('Programme hebdomadaire mis en file WhatsApp !');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
     }
 
     function openPaymentModal(customerId) {
@@ -2566,10 +2619,11 @@
 
       grid.innerHTML = list.map(r => `
         <div class="glass-card" style="padding:14px; margin:0; cursor:pointer; transition:transform 0.15s;" onclick="openReportDetail(${r.id})">
-          <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">
             <span class="chip" style="background:#0f172a; color:#fff;">Rapport #${r.id}</span>
+            ${r.category ? `<span class="chip chip-confirmed" style="font-size:0.68rem;">${escapeHtml(r.category)}</span>` : ''}
           </div>
-          <div style="font-size:0.86rem; font-weight:800; color:#0f172a;">${r.title}</div>
+          <div style="font-size:0.86rem; font-weight:800; color:#0f172a;">${escapeHtml(r.title)}</div>
           <small style="color:var(--color-primary); font-weight:700; margin-top:6px; display:inline-block;">Générer & Voir ↗</small>
         </div>
       `).join('');
@@ -3387,24 +3441,29 @@
           return;
         }
 
-        if (!sim.hasShortages) {
+        if (!sim.hasShortage) {
           box.innerHTML = `
             <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:10px; padding:20px; text-align:center;">
               <div style="font-size:1.1rem; font-weight:800; color:#047857; margin-bottom:4px;">Aucune rupture matière détectée !</div>
               <div style="font-size:0.82rem; color:#065f46;">Tous les ingrédients nécessaires sont couverts par le stock pour le service ${service}.</div>
+              ${sim.impactedOrdersSummary ? `<div style="font-size:0.78rem; color:#047857; margin-top:6px;">Commandes couvertes : ${sim.impactedOrdersSummary.totalImpactedOrders} (dont ${sim.impactedOrdersSummary.corporatePriorityOrders} prioritaires)</div>` : ''}
             </div>
           `;
           return;
         }
 
         let html = `
-          <div style="background:#fff1f2; border:1px solid #fecdd3; border-radius:10px; padding:14px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center;">
+          <div style="background:#fff1f2; border:1px solid #fecdd3; border-radius:10px; padding:14px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
             <div>
-              <strong style="color:#9f1239; font-size:0.9rem;">${sim.shortagesCount} ingrédient(s) en déficit</strong>
+              <strong style="color:#9f1239; font-size:0.9rem;">${sim.shortagesCount} ingrédient(s) en déficit (${sim.impactedOrdersSummary?.totalImpactedOrders || 0} cmd impactées, ${sim.impactedOrdersSummary?.corporatePriorityOrders || 0} Corporate)</strong>
               <div style="font-size:0.75rem; color:#be123c;">Coût d'approvisionnement manquant estimé : ${sim.totalDeficitCost.toLocaleString('fr-DZ')} DZD</div>
             </div>
-            <span class="chip chip-danger">Alerte Rupture</span>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button class="btn-action btn-action-primary" style="padding:6px 12px; font-size:0.78rem;" onclick="applyPhase2ShortageSubstitutions('${date}', '${service}')">Appliquer Substitutions & Bons Express</button>
+              <span class="chip chip-danger">Alerte Rupture</span>
+            </div>
           </div>
+          ${Array.isArray(sim.recommendations) && sim.recommendations.length ? `<ul style="margin:0 0 14px 18px; font-size:0.78rem; color:#7f1d1d;">${sim.recommendations.map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul>` : ''}
           <div class="table-container">
             <table class="modern-table">
               <thead><tr><th>Ingrédient</th><th>Besoin</th><th>Stock Actuel</th><th>Déficit</th><th>Substitution Suggérée</th><th>Plats Impactés</th></tr></thead>
@@ -3430,8 +3489,52 @@
       }
     }
 
+    async function applyPhase2ShortageSubstitutions(date, serviceTime) {
+      try {
+        const res = await fetch(`${API}/production/shortages/apply-substitutions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ date, serviceTime })
+        }).then(r => r.json());
+        showToast(`${res.appliedCount || 0} substitution(s) appliquée(s) et bons express préparés.`);
+      } catch (err) {
+        showToast('Erreur substitution : ' + err.message, 'error');
+      }
+    }
+
     function initPhase2DeliveryView() {
       document.getElementById('p2OptDate').value = getTodayIso();
+      void refreshPhase2LiveDeliveryStatus();
+    }
+
+    async function refreshPhase2LiveDeliveryStatus() {
+      const date = document.getElementById('p2OptDate')?.value || getTodayIso();
+      const box = document.getElementById('p2LiveDeliveryTrackingBox');
+      if (!box) return;
+      try {
+        const res = await fetch(`${API}/delivery/runs?date=${encodeURIComponent(date)}`).then(r => r.json());
+        const runs = res.runs || [];
+        if (runs.length === 0) {
+          box.innerHTML = '';
+          return;
+        }
+        box.innerHTML = `
+          <div class="glass-card" style="padding:16px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <strong>Suivi Temps Réel des Tournées (${date})</strong>
+              <span class="chip chip-confirmed">${runs.length} tournée(s) active(s)</span>
+            </div>
+            ${runs.map(r => {
+              const doneStops = (r.stops || []).filter(s => s.deliveryStatus === 'DELIVERED').length;
+              const totalStops = (r.stops || []).length;
+              return `<div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid #f1f5f9; font-size:0.82rem;">
+                <span><strong>${escapeHtml(r.driverName)}</strong> (${escapeHtml(r.serviceTime)}) · ${escapeHtml(r.id)}</span>
+                <span>${doneStops}/${totalStops} arrêts livrés · <span class="chip chip-dispatched">${escapeHtml(r.status)}</span></span>
+              </div>`;
+            }).join('')}
+          </div>
+        `;
+      } catch (_) {}
     }
 
     async function runPhase2DeliveryOptimization() {
@@ -3445,14 +3548,15 @@
         const res = await fetch(API + '/delivery/optimize-runs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ date, serviceTime, autoPersistRuns: true })
+          body: JSON.stringify({ date, serviceTime, persist: true })
         }).then(r => r.json());
 
-        const opt = res.result;
+        const opt = res.optimization;
         if (!opt) {
           grid.innerHTML = `<div style="color:#ef4444; padding:20px;">Erreur lors de l'optimisation.</div>`;
           return;
         }
+        void refreshPhase2LiveDeliveryStatus();
 
         summaryBox.innerHTML = `
           <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; padding:14px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
@@ -3716,7 +3820,73 @@
         loadDashOperationalDay(),
         loadDashTasks(),
         loadDashEmergency(),
+        loadDashApprovals(),
       ]);
+    }
+
+    async function loadDashApprovals() {
+      const box = document.getElementById('dashApprovalsList');
+      if (!box) return;
+      try {
+        const res = await fetch(API + '/approvals').then(r => r.json());
+        const list = res.approvals || [];
+        box.innerHTML = list.map(a => `
+          <div style="padding:8px 0; border-bottom:1px solid #f1f5f9;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span><strong>${escapeHtml(a.title)}</strong> (${escapeHtml(a.entityType)}${a.amountDzd ? ` · ${a.amountDzd.toLocaleString('fr-DZ')} DZD` : ''})</span>
+              <span class="chip ${a.status === 'APPROVED' ? 'chip-success' : a.status === 'REJECTED' ? 'chip-danger' : 'chip-confirmed'}">${escapeHtml(a.status)}</span>
+            </div>
+            <div style="font-size:0.74rem; color:var(--color-slate-500);">Demandé par ${escapeHtml(a.requestedByName)}${a.stage1ByName ? ` · N1: ${escapeHtml(a.stage1ByName)}` : ''}${a.finalByName ? ` · Final: ${escapeHtml(a.finalByName)}` : ''}</div>
+            ${(a.status === 'PENDING' || a.status === 'STAGE_1_APPROVED') ? `
+              <div style="display:flex; gap:6px; margin-top:6px;">
+                <button class="btn-action btn-action-primary" style="padding:3px 10px; font-size:0.72rem;" onclick="reviewDashApproval('${escapeHtml(a.id)}', 'APPROVE')">${a.status === 'PENDING' ? 'Valider N1' : 'Approuver Final (N2)'}</button>
+                <button class="btn-action btn-action-secondary" style="padding:3px 10px; font-size:0.72rem; color:#b91c1c;" onclick="reviewDashApproval('${escapeHtml(a.id)}', 'REJECT')">Rejeter</button>
+              </div>
+            ` : ''}
+          </div>
+        `).join('') || '<p style="color:var(--color-slate-400);">Aucune demande d’approbation.</p>';
+      } catch (err) {
+        box.innerHTML = `<span style="color:#ef4444;">${escapeHtml(err.message)}</span>`;
+      }
+    }
+
+    async function createDashApproval() {
+      const entityType = document.getElementById('dashAprEntityType')?.value || 'CONTRACT_EXCEPTION';
+      const title = document.getElementById('dashAprTitle')?.value.trim();
+      const amountVal = parseFloat(document.getElementById('dashAprAmount')?.value || '0');
+      if (!title) { showToast('Objet de la demande requis', 'error'); return; }
+      try {
+        const res = await fetch(API + '/approvals', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            entityType,
+            entityId: 'erp-op-' + Date.now(),
+            title,
+            reason: 'Demande opérationnelle depuis tableau de bord',
+            amountDzd: Number.isFinite(amountVal) && amountVal > 0 ? amountVal : undefined,
+          }),
+        });
+        if (!res.ok) throw new Error('Création refusée');
+        document.getElementById('dashAprTitle').value = '';
+        if (document.getElementById('dashAprAmount')) document.getElementById('dashAprAmount').value = '';
+        showToast('Demande d’approbation créée (Niveau 1 en attente)');
+        loadDashApprovals();
+      } catch (err) { showToast(err.message, 'error'); }
+    }
+
+    async function reviewDashApproval(id, decision) {
+      try {
+        const res = await fetch(`${API}/approvals/${encodeURIComponent(id)}/review`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ decision }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Décision refusée');
+        showToast(decision === 'APPROVE' ? `Statut mis à jour : ${data.approval?.status}` : 'Demande rejetée');
+        loadDashApprovals();
+      } catch (err) { showToast(err.message, 'error'); }
     }
 
     async function loadDashPartners() {

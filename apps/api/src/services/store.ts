@@ -51,6 +51,7 @@ import {
   DbEmergencyIncident,
   DbTrustedDevice,
   DbPasswordResetToken,
+  DbApprovalRequest,
   PartnerQualityFlag,
   PartnerFailureReason,
   WorkshopStation,
@@ -120,6 +121,7 @@ const RESTORABLE_COLLECTIONS = [
   'trustedDevices',
   'passwordResets',
   'ledgerEntries',
+  'approvals',
 ] as const;
 
 type RestorableCollection = (typeof RESTORABLE_COLLECTIONS)[number];
@@ -369,6 +371,60 @@ function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
+export interface OfficialReportCatalogEntry {
+  id: number;
+  category: string;
+  title: string;
+}
+
+export const OFFICIAL_REPORTS_CATALOG: OfficialReportCatalogEntry[] = [
+  { id: 1, category: 'Commandes', title: 'Commandes' },
+  { id: 2, category: 'Production', title: 'Production (prévu/réel, surplus/pénuries)' },
+  { id: 3, category: 'Achats', title: 'Achats & réceptions' },
+  { id: 4, category: 'Commandes', title: 'Suppléments' },
+  { id: 5, category: 'Emballage', title: 'Emballage (individuel & collectif)' },
+  { id: 6, category: 'Distribution', title: 'Distribution & tournées' },
+  { id: 7, category: 'Finance', title: 'Comptes clients & soldes' },
+  { id: 8, category: 'Clients', title: 'Clients & Hiérarchie sociétés/filiales' },
+  { id: 9, category: 'Analytique', title: 'Statistiques consommation' },
+  { id: 10, category: 'Finance', title: 'Performance globale' },
+  { id: 11, category: 'Sécurité', title: 'Journal d’audit' },
+  { id: 12, category: 'Finance', title: 'Paiements & Reçus' },
+  { id: 13, category: 'Qualité', title: 'Alternatives & Régimes spéciaux' },
+  { id: 14, category: 'Direction', title: 'Synthèse hebdomadaire 360°' },
+  { id: 15, category: 'Commandes', title: 'Commandes par Statut & Pipeline' },
+  { id: 16, category: 'Commandes', title: 'Commandes par Créneau (Déjeuner vs Dîner)' },
+  { id: 17, category: 'Commandes', title: 'Commandes Entreprises vs Particuliers' },
+  { id: 18, category: 'Commandes', title: 'Commandes en Attente & Files d’Exception' },
+  { id: 19, category: 'Production', title: 'Besoins Nets en Ingrédients & Déficits' },
+  { id: 20, category: 'Production', title: 'Simulation Pénuries & Plan de Substitution' },
+  { id: 21, category: 'Production', title: 'Ordres de Travail par Atelier' },
+  { id: 22, category: 'Production', title: 'Suivi KDS Cuisine en Temps Réel' },
+  { id: 23, category: 'Production', title: 'Charge & Capacité des Ateliers' },
+  { id: 24, category: 'Production', title: 'Préparation Opérationnelle J-1' },
+  { id: 25, category: 'Achats', title: 'Valorisation des Stocks Matières Premières' },
+  { id: 26, category: 'Achats', title: 'Alertes Stocks Bas & Ruptures Imminentes' },
+  { id: 27, category: 'Achats', title: 'Annuaire & Performance Fournisseurs' },
+  { id: 28, category: 'Achats', title: 'Bons de Commande Fournisseurs par Statut' },
+  { id: 29, category: 'Partenaires', title: 'Producteurs Partenaires & Qualité' },
+  { id: 30, category: 'Partenaires', title: 'Approvisionnements Partenaires & Incidents' },
+  { id: 31, category: 'Distribution', title: 'Utilisation de la Flotte & Véhicules' },
+  { id: 32, category: 'Distribution', title: 'Avancement des Arrêts de Livraison' },
+  { id: 33, category: 'Distribution', title: 'Rémunération & Indemnités Chauffeurs' },
+  { id: 34, category: 'Distribution', title: 'Répartition Géographique par Zone & Wilaya' },
+  { id: 35, category: 'Finance', title: 'Balance Âgée & Factures Impayées' },
+  { id: 36, category: 'Finance', title: 'Remises Commerciales & Ristournes Clients' },
+  { id: 37, category: 'Finance', title: 'Grand Livre Cryptographique SHA-256' },
+  { id: 38, category: 'Sécurité', title: 'Vérification Intégrité Comptable' },
+  { id: 39, category: 'Analytique', title: 'Rentabilité & Food Cost par Recette' },
+  { id: 40, category: 'Qualité', title: 'Catalogue des Recettes & Fiches Techniques' },
+  { id: 41, category: 'Qualité', title: 'Allergènes & Préférences Alimentaires' },
+  { id: 42, category: 'Qualité', title: 'Historique Versions de Recettes' },
+  { id: 43, category: 'Gouvernance', title: 'Workflow d’Approbations Multi-Niveaux' },
+  { id: 44, category: 'Notifications', title: 'File WhatsApp / SMS & Accusés d’Envoi' },
+  { id: 45, category: 'Système', title: 'Utilisateurs, Rôles RBAC & Tâches Périodiques' },
+];
+
 export const DEFAULT_ADVANCED_RULES: AdvancedRulesConfig = {
   maxPastaPerWeek: 1,
   allowSameDayFries: false,
@@ -417,6 +473,7 @@ export class JanitouStore {
   public outboundMessages: DbOutboundMessage[] = [];
   public advancedRules: AdvancedRulesConfig = { ...DEFAULT_ADVANCED_RULES };
   public ledgerEntries: ImmutableLedgerEntry[] = [];
+  public approvals: DbApprovalRequest[] = [];
   public settings: SimpleSettings = this.cloneSettings(DEFAULT_SIMPLE_SETTINGS);
   private db: StateBackend;
   private isEphemeral: boolean;
@@ -471,6 +528,9 @@ export class JanitouStore {
         this.outboundMessages = (savedState.outboundMessages as DbOutboundMessage[]) || [];
         this.ledgerEntries = Array.isArray(savedState.ledgerEntries)
           ? (savedState.ledgerEntries as ImmutableLedgerEntry[])
+          : [];
+        this.approvals = Array.isArray(savedState.approvals)
+          ? (savedState.approvals as DbApprovalRequest[])
           : [];
         this.advancedRules = this.normalizeAdvancedRules(savedState.advancedRules);
         this.settings = this.normalizeSettings(savedState.settings);
@@ -546,6 +606,7 @@ export class JanitouStore {
       notifications: this.notifications,
       outboundMessages: this.outboundMessages,
       ledgerEntries: this.ledgerEntries,
+      approvals: this.approvals,
       advancedRules: this.advancedRules,
       settings: this.settings,
     };
@@ -628,6 +689,7 @@ export class JanitouStore {
     this.auditLogs = [];
     this.advancedRules = { ...DEFAULT_ADVANCED_RULES };
     this.ledgerEntries = [];
+    this.approvals = [];
     this.settings = this.cloneSettings(DEFAULT_SIMPLE_SETTINGS);
     this.staffSessions = [];
     this.clientSessions = [];
@@ -1382,7 +1444,14 @@ export class JanitouStore {
   }
 
   public createStaffUser(
-    data: { email: string; fullName: string; phone?: string; role: StaffRole; password: string },
+    data: {
+      email: string;
+      fullName: string;
+      phone?: string;
+      role: StaffRole;
+      password: string;
+      permissionOverrides?: { allow?: string[]; deny?: string[] };
+    },
     actor?: DbStaffUser
   ): DbStaffUser {
     const email = data.email.trim().toLowerCase();
@@ -1396,6 +1465,7 @@ export class JanitouStore {
       fullName: data.fullName.trim(),
       phone: data.phone?.trim() || undefined,
       role: data.role,
+      permissionOverrides: data.permissionOverrides,
       passwordSalt: salt,
       passwordHash: hash,
       isActive: true,
@@ -1410,7 +1480,13 @@ export class JanitouStore {
       action: 'CREATE_USER',
       entityType: 'STAFF_USER',
       entityId: user.id,
-      afterSnapshot: { email: user.email, fullName: user.fullName, phone: user.phone, role: user.role },
+      afterSnapshot: {
+        email: user.email,
+        fullName: user.fullName,
+        phone: user.phone,
+        role: user.role,
+        permissionOverrides: user.permissionOverrides,
+      },
     });
     this.persist();
     return user;
@@ -1418,7 +1494,14 @@ export class JanitouStore {
 
   public updateStaffUser(
     userId: string,
-    patch: { fullName?: string; phone?: string; role?: StaffRole; isActive?: boolean; password?: string },
+    patch: {
+      fullName?: string;
+      phone?: string;
+      role?: StaffRole;
+      isActive?: boolean;
+      password?: string;
+      permissionOverrides?: { allow?: string[]; deny?: string[] } | undefined;
+    },
     actor?: DbStaffUser
   ): DbStaffUser {
     const user = this.getStaffUserById(userId);
@@ -1428,6 +1511,7 @@ export class JanitouStore {
       phone: user.phone,
       role: user.role,
       isActive: user.isActive,
+      permissionOverrides: user.permissionOverrides,
     };
     const demotingAdmin = user.role === 'ADMIN' && patch.role && patch.role !== 'ADMIN';
     const deactivatingAdmin = user.role === 'ADMIN' && patch.isActive === false;
@@ -1441,13 +1525,16 @@ export class JanitouStore {
     if (patch.phone !== undefined) user.phone = patch.phone.trim() || undefined;
     if (patch.role) user.role = patch.role;
     if (patch.isActive !== undefined) user.isActive = patch.isActive;
+    if ('permissionOverrides' in patch) {
+      user.permissionOverrides = patch.permissionOverrides;
+    }
     let revokedSessions = 0;
     if (patch.password) {
       const { salt, hash } = hashPin(patch.password);
       user.passwordSalt = salt;
       user.passwordHash = hash;
     }
-    if (patch.password || patch.role || patch.isActive === false) {
+    if (patch.password || patch.role || patch.isActive === false || 'permissionOverrides' in patch) {
       const beforeCount = this.staffSessions.length;
       this.staffSessions = this.staffSessions.filter((session) => session.userId !== user.id);
       revokedSessions = beforeCount - this.staffSessions.length;
@@ -1750,6 +1837,17 @@ export class JanitouStore {
       beforeSnapshot: { balance: beforeBalance },
       afterSnapshot: { amount, balance: customer.accountBalance },
     });
+    if (amount > 0) {
+      this.recordLedgerEntry({
+        type: 'PAYMENT_RECEIVED',
+        referenceId: `CRD-${Date.now()}`,
+        customerId: customer.id,
+        customerName: customer.companyName || customer.contactName,
+        debit: 0,
+        credit: amount,
+        notes: 'Recharge crédit client prépayé',
+      });
+    }
     this.persist();
     return customer;
   }
@@ -1758,13 +1856,28 @@ export class JanitouStore {
     audience: DbNotification['audience'],
     type: string,
     data: DbNotification['data'],
-    customerId?: string
+    customerId?: string,
+    options?: {
+      severity?: DbNotification['severity'];
+      targetRoles?: StaffRole[];
+      suggestedAction?: string;
+    }
   ): void {
+    const inferredSeverity: DbNotification['severity'] =
+      options?.severity ||
+      (type.includes('CRITICAL') || type.includes('EMERGENCY')
+        ? 'CRITICAL'
+        : type.includes('SHORTAGE') || type.includes('APPROVAL') || type.includes('WARNING')
+          ? 'WARNING'
+          : 'INFO');
     this.notifications.unshift({
       id: `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       audience,
       customerId,
       type,
+      severity: inferredSeverity,
+      targetRoles: options?.targetRoles,
+      suggestedAction: options?.suggestedAction,
       data,
       createdAt: new Date().toISOString(),
     });
@@ -1772,6 +1885,24 @@ export class JanitouStore {
     if (audience === 'CLIENT' && customerId) {
       this.enqueueOutboundForCustomer(customerId, type, data);
     }
+  }
+
+  private enqueueWhatsAppMessage(to: string, body: string, orderNumber?: string): DbOutboundMessage {
+    const channel: DbOutboundMessage['channel'] =
+      process.env.MESSAGING_CHANNEL === 'SMS' ? 'SMS' : 'WHATSAPP';
+    const message: DbOutboundMessage = {
+      id: `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      channel,
+      to,
+      body,
+      status: 'QUEUED',
+      attempts: 0,
+      createdAt: new Date().toISOString(),
+      orderNumber: orderNumber || undefined,
+    };
+    this.outboundMessages.unshift(message);
+    this.outboundMessages = this.outboundMessages.slice(0, 500);
+    return message;
   }
 
   private enqueueOutboundForCustomer(
@@ -1793,19 +1924,7 @@ export class JanitouStore {
     };
     const body = messages[type];
     if (!body) return;
-    const channel: DbOutboundMessage['channel'] =
-      process.env.MESSAGING_CHANNEL === 'SMS' ? 'SMS' : 'WHATSAPP';
-    this.outboundMessages.unshift({
-      id: `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      channel,
-      to: customer.phone,
-      body,
-      status: 'QUEUED',
-      attempts: 0,
-      createdAt: new Date().toISOString(),
-      orderNumber: orderNumber || undefined,
-    });
-    this.outboundMessages = this.outboundMessages.slice(0, 500);
+    this.enqueueWhatsAppMessage(customer.phone, body, orderNumber || undefined);
   }
 
   public getQueuedOutboundMessages(limit = 10): DbOutboundMessage[] {
@@ -1844,8 +1963,13 @@ export class JanitouStore {
     this.persist();
   }
 
-  public getStaffNotifications(): DbNotification[] {
-    return this.notifications.filter((notification) => notification.audience === 'STAFF');
+  public getStaffNotifications(role?: StaffRole): DbNotification[] {
+    return this.notifications.filter((notification) => {
+      if (notification.audience !== 'STAFF') return false;
+      if (!role || role === 'ADMIN') return true;
+      if (!notification.targetRoles || notification.targetRoles.length === 0) return true;
+      return notification.targetRoles.includes(role);
+    });
   }
 
   public markStaffNotificationsRead(): void {
@@ -1902,6 +2026,26 @@ export class JanitouStore {
 
     order.invoiceId = invoice.id;
     this.invoices.push(invoice);
+    this.recordLedgerEntry({
+      type: 'INVOICE_ISSUED',
+      referenceId: invoice.invoiceNumber,
+      customerId: customer.id,
+      customerName: customer.companyName || customer.contactName,
+      debit: invoice.totalAmount,
+      credit: 0,
+      notes: `Facture commande ${order.orderNumber}`,
+    });
+    if (invoice.status === 'PAID' && invoice.paidAmount > 0) {
+      this.recordLedgerEntry({
+        type: 'PAYMENT_RECEIVED',
+        referenceId: invoice.invoiceNumber,
+        customerId: customer.id,
+        customerName: customer.companyName || customer.contactName,
+        debit: 0,
+        credit: invoice.paidAmount,
+        notes: `Débit solde prépayé — ${order.orderNumber}`,
+      });
+    }
   }
 
   private adjustOrderInvoice(customer: DbCustomer, order: DbOrder, newTotal: number): void {
@@ -1917,9 +2061,9 @@ export class JanitouStore {
     invoice.discountType = priced.discountAmount > 0 ? 'PERCENT' : undefined;
     invoice.discountValue = priced.discountAmount > 0 ? customer.discountPercent : undefined;
     invoice.discountAmount = priced.discountAmount;
+    const delta = priced.total - previousTotal;
 
     if (invoice.status === 'PAID' || order.isPaid) {
-      const delta = priced.total - previousTotal;
       if (delta > 0 && customer.accountBalance < delta) {
         throw new Error('INSUFFICIENT_BALANCE');
       }
@@ -1940,6 +2084,15 @@ export class JanitouStore {
     } else {
       invoice.totalAmount = priced.total;
     }
+    this.recordLedgerEntry({
+      type: delta > 0 ? 'INVOICE_ISSUED' : 'REFUND_PROCESSED',
+      referenceId: invoice.invoiceNumber,
+      customerId: customer.id,
+      customerName: customer.companyName || customer.contactName,
+      debit: delta > 0 ? delta : 0,
+      credit: delta < 0 ? Math.abs(delta) : 0,
+      notes: `Ajustement commande ${order.orderNumber}`,
+    });
   }
 
   private cancelOrderInvoice(customer: DbCustomer, order: DbOrder): void {
@@ -1961,8 +2114,20 @@ export class JanitouStore {
       });
       order.isPaid = false;
     }
+    const cancelledAmount = invoice.totalAmount;
     invoice.status = 'CANCELLED';
     invoice.paidAmount = 0;
+    if (cancelledAmount > 0) {
+      this.recordLedgerEntry({
+        type: 'REFUND_PROCESSED',
+        referenceId: invoice.invoiceNumber,
+        customerId: customer.id,
+        customerName: customer.companyName || customer.contactName,
+        debit: 0,
+        credit: cancelledAmount,
+        notes: `Annulation facture ${order.orderNumber}`,
+      });
+    }
   }
 
   private toClientDishView(recipe: DbRecipe): ClientDishView {
@@ -3942,6 +4107,19 @@ export class JanitouStore {
       beforeSnapshot: before,
       afterSnapshot: this.cloneSnapshot(invoice),
     });
+    const discountDelta = Math.max(0, Math.round((before.totalAmount - invoice.totalAmount) * 100) / 100);
+    if (discountDelta > 0) {
+      const cust = this.getCustomerById(invoice.customerId);
+      this.recordLedgerEntry({
+        type: 'DISCOUNT_APPLIED',
+        referenceId: invoice.invoiceNumber,
+        customerId: invoice.customerId,
+        customerName: cust?.companyName || cust?.contactName || invoice.customerId,
+        debit: 0,
+        credit: discountDelta,
+        notes: `Remise ${type === 'PERCENT' ? `${value}%` : `${value} DZD`} sur ${invoice.invoiceNumber}`,
+      });
+    }
     this.persist();
     return invoice;
   }
@@ -4415,12 +4593,13 @@ export class JanitouStore {
       // Rule 3: Repas du samedi faciles d'atelier
       const dayOfWeek = new Date(date).getDay();
       if (dayOfWeek === 6) { // Samedi
-        if (lunchMain && lunchMain.preparationTimeMinutes > 45) {
+        const maxSatPrep = Math.max(5, Number(this.advancedRules.saturdayMaxPrepMinutes) || 45);
+        if (lunchMain && lunchMain.preparationTimeMinutes > maxSatPrep) {
           violations.push({
             date,
             ruleName: 'SAMEDI_REPAS_FACILE',
             severity: 'WARNING',
-            message: `Alerte le ${date} (Samedi) : Le plat prévu (${lunchMain.name}) dépasse 45 min de préparation. Privilégier une recette facile pour la brigade allégée du samedi.`,
+            message: `Alerte le ${date} (Samedi) : Le plat prévu (${lunchMain.name}) dépasse ${maxSatPrep} min de préparation (${lunchMain.preparationTimeMinutes} min). Privilégier une recette facile pour la brigade allégée du samedi.`,
           });
         }
       }
@@ -4492,6 +4671,15 @@ export class JanitouStore {
       entityType: 'PAYMENT',
       entityId: payment.id,
       afterSnapshot: payment,
+    });
+    this.recordLedgerEntry({
+      type: 'PAYMENT_RECEIVED',
+      referenceId: payment.receiptNumber,
+      customerId: data.customerId,
+      customerName: customer?.companyName || customer?.contactName || data.customerId,
+      debit: 0,
+      credit: data.amount,
+      notes: data.notes || `Règlement ${data.paymentMethod}`,
     });
     this.persist();
     return payment;
@@ -4650,6 +4838,7 @@ export class JanitouStore {
         invoices: this.invoices,
         payments: this.payments,
         ledgerEntries: this.ledgerEntries,
+        approvals: this.approvals,
         auditLogs: this.auditLogs,
         staffUsers: this.staffUsers,
         notifications: this.notifications,
@@ -4677,6 +4866,7 @@ export class JanitouStore {
       invoices: this.invoices.length,
       payments: this.payments.length,
       ledgerEntries: this.ledgerEntries.length,
+      approvals: this.approvals.length,
       auditLogs: this.auditLogs.length,
       staffUsers: this.staffUsers.length,
       notifications: this.notifications.length,
@@ -4770,6 +4960,7 @@ export class JanitouStore {
     this.invoices = restoreList('invoices', this.invoices);
     this.payments = restoreList('payments', this.payments);
     this.ledgerEntries = restoreList('ledgerEntries', this.ledgerEntries);
+    this.approvals = restoreList('approvals', this.approvals);
     this.auditLogs = restoreList('auditLogs', this.auditLogs);
     this.staffUsers = restoreList('staffUsers', this.staffUsers);
     this.notifications = restoreList('notifications', this.notifications);
@@ -4952,8 +5143,7 @@ export class JanitouStore {
           data: pack.alternatives,
         };
       }
-      case 14:
-      default: {
+      case 14: {
         const weekly = this.getWeeklyMenuPlan(targetDate);
         const fin = this.getFinancialAnalytics();
         return {
@@ -4964,6 +5154,149 @@ export class JanitouStore {
           data: { weekly, financialOverview: fin },
         };
       }
+      default: {
+        return this.generateExtendedReport(reportNumber, targetDate, timestamp);
+      }
+    }
+  }
+
+  private generateExtendedReport(
+    reportNumber: number,
+    targetDate: string,
+    timestamp: string
+  ): OfficialReportResult {
+    const entry = OFFICIAL_REPORTS_CATALOG.find((r) => r.id === reportNumber);
+    const title = entry ? entry.title : `Rapport Opérationnel #${reportNumber}`;
+    const make = (summaryText: string, data: unknown): OfficialReportResult => ({
+      reportNumber,
+      title,
+      generatedAt: timestamp,
+      summaryText,
+      data,
+    });
+
+    switch (reportNumber) {
+      case 15: {
+        const byStatus: Record<string, { count: number; revenueDzd: number }> = {};
+        for (const o of this.orders) {
+          byStatus[o.status] = byStatus[o.status] || { count: 0, revenueDzd: 0 };
+          byStatus[o.status].count += 1;
+          byStatus[o.status].revenueDzd += o.totalPrice;
+        }
+        return make(`${this.orders.length} commande(s) réparties sur ${Object.keys(byStatus).length} statut(s).`, byStatus);
+      }
+      case 16: {
+        const lunch = this.orders.filter((o) => o.serviceTime === MealServiceTime.LUNCH);
+        const dinner = this.orders.filter((o) => o.serviceTime === MealServiceTime.DINNER);
+        return make(
+          `Déjeuner : ${lunch.length} cmd • Dîner : ${dinner.length} cmd.`,
+          { lunchCount: lunch.length, dinnerCount: dinner.length, lunchPortions: lunch.reduce((s, o) => s + o.totalPortions, 0), dinnerPortions: dinner.reduce((s, o) => s + o.totalPortions, 0) }
+        );
+      }
+      case 17: {
+        const rows = this.orders.map((o) => {
+          const c = this.getCustomerById(o.customerId);
+          return { orderNumber: o.orderNumber, segment: c?.subscriptionType || 'STANDARD', totalPrice: o.totalPrice };
+        });
+        return make(`${rows.length} commande(s) analysées par segment client.`, rows);
+      }
+      case 18:
+        return make(`${this.pendingOrders.length} commande(s) en attente et ${this.alternativeHolds.length} blocage(s).`, {
+          pendingOrders: this.pendingOrders,
+          alternativeHolds: this.alternativeHolds,
+        });
+      case 19: {
+        const plan = this.calculateProductionNeeds(targetDate);
+        return make(`${plan.ingredientRequirements.length} ingrédient(s) calculés pour ${targetDate}.`, plan.ingredientRequirements);
+      }
+      case 20: {
+        const sim = this.simulateShortages(targetDate);
+        return make(`${sim.shortagesCount} pénurie(s) détectée(s), déficit estimé ${sim.totalDeficitCost} DZD.`, sim);
+      }
+      case 21: {
+        const orders = this.workOrders.filter((w) => !targetDate || w.date === targetDate);
+        return make(`${orders.length} ordre(s) de travail d'atelier.`, orders);
+      }
+      case 22:
+        return make(`${this.kdsBatches.length} lot(s) KDS en cuisine.`, this.kdsBatches);
+      case 23:
+        return make(`${this.workshops.length} atelier(s) configuré(s).`, this.workshops);
+      case 24:
+        return make(`${this.operationalPreps.length} tâche(s) de préparation J-1 enregistrée(s).`, this.operationalPreps);
+      case 25: {
+        const totalValue = this.ingredients.reduce((s, i) => s + i.currentStock * i.unitCost, 0);
+        return make(`Valorisation totale des stocks : ${Math.round(totalValue)} DZD.`, this.ingredients.map((i) => ({ id: i.id, name: i.name, stock: i.currentStock, unit: i.unit, valueDzd: Math.round(i.currentStock * i.unitCost) })));
+      }
+      case 26: {
+        const low = this.ingredients.filter((i) => i.currentStock <= i.minimumThreshold);
+        return make(`${low.length} ingrédient(s) sous le seuil critique.`, low);
+      }
+      case 27:
+        return make(`${this.suppliers.length} fournisseur(s) actifs.`, this.suppliers);
+      case 28:
+        return make(`${this.purchaseOrders.length} bon(s) de commande fournisseur.`, this.purchaseOrders);
+      case 29:
+        return make(`${this.partners.length} producteur(s) partenaire(s).`, this.partners);
+      case 30:
+        return make(`${this.partnerOrders.length} approvisionnement(s) partenaire(s).`, this.partnerOrders);
+      case 31:
+        return make(`${this.vehicles.length} véhicule(s) enregistré(s) dans la flotte.`, this.vehicles);
+      case 32: {
+        const stops = this.deliveryRuns.flatMap((r) => r.stops.map((s) => ({ runId: r.id, driverName: r.driverName, ...s })));
+        const delivered = stops.filter((s) => s.deliveryStatus === 'DELIVERED').length;
+        return make(`${delivered}/${stops.length} arrêt(s) livré(s).`, stops);
+      }
+      case 33: {
+        const runs = this.deliveryRuns.map((r) => ({ runId: r.id, runDate: r.runDate, driverName: r.driverName, stops: r.stops.length, estimatedCompensationDzd: 1500 + r.stops.length * 150 }));
+        return make(`Indemnités calculées sur ${runs.length} tournée(s).`, runs);
+      }
+      case 34: {
+        const byZone: Record<string, number> = {};
+        for (const c of this.customers) {
+          const z = `${c.wilaya || 'Alger'} — ${c.commune || 'Centre'}`;
+          byZone[z] = (byZone[z] || 0) + 1;
+        }
+        return make(`${Object.keys(byZone).length} zone(s) desservie(s).`, byZone);
+      }
+      case 35: {
+        const unpaid = this.invoices.filter((i) => i.status !== 'PAID' && i.status !== 'CANCELLED');
+        const due = unpaid.reduce((s, i) => s + Math.max(0, i.totalAmount - i.paidAmount), 0);
+        return make(`${unpaid.length} facture(s) en attente pour ${Math.round(due)} DZD.`, unpaid);
+      }
+      case 36: {
+        const discounted = this.invoices.filter((i) => (i.discountAmount || 0) > 0);
+        return make(`${discounted.length} facture(s) avec remise appliquée.`, discounted);
+      }
+      case 37: {
+        const entries = this.getLedgerEntries(200);
+        return make(`${entries.length} écriture(s) scellée(s) au grand livre.`, entries);
+      }
+      case 38: {
+        const check = this.verifyLedgerIntegrity();
+        return make(`Intégrité chaîne SHA-256 : ${check.chainIntact ? 'VALIDE' : 'CORROMPUE'} (${check.totalEntries} écritures).`, check);
+      }
+      case 39: {
+        const sims = this.recipes.map((r) => this.simulateRecipePricing(r.id, 30)).filter(Boolean);
+        return make(`${sims.length} simulation(s) de marge Food Cost calculée(s).`, sims);
+      }
+      case 40:
+        return make(`${this.recipes.length} recette(s) actives dans le référentiel.`, this.recipes);
+      case 41: {
+        const prefs = this.customers.map((c) => ({ id: c.id, name: c.companyName || c.contactName, dietaryPreferences: c.dietaryPreferences, deliveryNotes: c.deliveryNotes || '' }));
+        return make(`${prefs.length} profil(s) alimentaires analysé(s).`, prefs);
+      }
+      case 42:
+        return make(`${this.recipeVersions.length} révision(s) de recettes historisée(s).`, this.recipeVersions);
+      case 43:
+        return make(`${this.approvals.length} demande(s) d'approbation multi-niveaux.`, this.approvals);
+      case 44:
+        return make(`${this.outboundMessages.length} message(s) WhatsApp/SMS journalisé(s).`, this.outboundMessages.slice(0, 100));
+      case 45:
+      default:
+        return make(`${this.staffUsers.length} compte(s) staff et ${this.periodicTasks.length} tâche(s) périodiques.`, {
+          staffUsers: this.staffUsers.map((u) => ({ id: u.id, fullName: u.fullName, role: u.role, isActive: u.isActive, hasOverrides: Boolean(u.permissionOverrides) })),
+          periodicTasks: this.periodicTasks,
+        });
     }
   }
 
@@ -5121,12 +5454,21 @@ export class JanitouStore {
       zoneBuckets[matchedZone].push(ord);
     }
 
+    const driversPool = this.staffUsers.filter((u) => u.isActive && u.role === 'DELIVERY_DRIVER');
+    const logisticsFallback = this.staffUsers.filter(
+      (u) => u.isActive && (u.role === 'PACKING_LOGISTICS' || u.role === 'OPERATIONS_MANAGER' || u.role === 'ADMIN')
+    );
+    const activeDrivers = driversPool.length > 0 ? driversPool : logisticsFallback;
+
     const optimizedRuns: OptimizedRunAssignment[] = [];
     let vehicleIdx = 0;
 
     for (const [zoneName, zoneOrders] of Object.entries(zoneBuckets)) {
       if (zoneOrders.length === 0) continue;
       const vehicle = availableVehicles[vehicleIdx % availableVehicles.length];
+      const assignedDriver = activeDrivers.length > 0
+        ? activeDrivers[vehicleIdx % activeDrivers.length]
+        : undefined;
       vehicleIdx++;
 
       const stops = zoneOrders.map((ord, idx) => {
@@ -5141,7 +5483,7 @@ export class JanitouStore {
           deliveryAddress: cust?.deliveryAddress || 'Alger Centre',
           wilayaOrCommune: cust?.commune || 'Alger',
           portions: ord.totalPortions,
-          phone: cust?.phone || '0555 00 00 00',
+          phone: cust?.phone || '',
           estimatedDeliveryWindow: timeWindow,
         };
       });
@@ -5151,6 +5493,8 @@ export class JanitouStore {
       const loadPct = Math.round((totalBoxes / cap) * 100);
       const compensation = 1500 + stops.length * 150;
 
+      const driverName = assignedDriver?.fullName || `Équipe ${vehicle.label || 'Livraison'}`;
+      const driverPhone = assignedDriver?.phone || '';
       const runId = `opt-run-${date}-${serviceTime.toLowerCase()}-${optimizedRuns.length + 1}`;
       const assignment: OptimizedRunAssignment = {
         runId,
@@ -5158,7 +5502,7 @@ export class JanitouStore {
         serviceTime,
         vehicleId: vehicle.id,
         vehicleLabel: vehicle.label || 'Véhicule de livraison',
-        driverName: 'Chauffeur Assigné',
+        driverName,
         zoneName,
         totalMealBoxes: totalBoxes,
         vehicleCapacity: cap,
@@ -5170,13 +5514,13 @@ export class JanitouStore {
       optimizedRuns.push(assignment);
 
       if (autoPersistRuns) {
-        this.deliveryRuns.push({
+        const persistedRun: DbDeliveryRun = {
           id: runId,
           runDate: date,
           serviceTime,
           vehicleId: vehicle.id,
           driverName: assignment.driverName,
-          driverPhone: '0555 12 34 56',
+          driverPhone,
           status: 'PLANNED',
           stops: stops.map((st, sIdx) => ({
             id: `stop-${st.orderId}`,
@@ -5184,7 +5528,13 @@ export class JanitouStore {
             sequence: sIdx + 1,
             deliveryStatus: 'PENDING',
           })),
-        });
+        };
+        const existingIdx = this.deliveryRuns.findIndex((r) => r.id === runId);
+        if (existingIdx >= 0) {
+          this.deliveryRuns[existingIdx] = persistedRun;
+        } else {
+          this.deliveryRuns.push(persistedRun);
+        }
       }
     }
 
@@ -5996,11 +6346,282 @@ export class JanitouStore {
     this.operationalPreps = [];
     this.emergencyIncidents = [];
     this.ledgerEntries = [];
+    this.approvals = [];
     this.recordAuditEntry(actor, 'PURGE_DEMO_DATA', 'DATABASE', 'main', undefined, {
       kept: ['staffUsers', 'recipes', 'ingredients', 'workshops', 'vehicles', 'settings'],
     });
     this.persist();
-    return { clearedCollections: 18 };
+    return { clearedCollections: 19 };
+  }
+
+  // ========================================================
+  // Phase 2 — Substitutions Automatiques sur Pénurie (04)
+  // ========================================================
+  public applyShortageAutoSubstitution(
+    date: string,
+    serviceTime?: MealServiceTime,
+    actor?: { id: string; name: string }
+  ): {
+    date: string;
+    serviceTime?: MealServiceTime;
+    appliedCount: number;
+    substitutions: Array<{
+      ingredientId: string;
+      ingredientName: string;
+      substituteName: string;
+      deficitQuantity: number;
+      unit: string;
+      purchaseOrderId?: string;
+    }>;
+  } {
+    const sim = this.simulateShortages(date, serviceTime);
+    const substitutions: Array<{
+      ingredientId: string;
+      ingredientName: string;
+      substituteName: string;
+      deficitQuantity: number;
+      unit: string;
+      purchaseOrderId?: string;
+    }> = [];
+
+    for (const item of sim.shortages) {
+      let poId: string | undefined;
+      const ratio = item.suggestedSubstitution?.ratio || 1;
+      const subName = item.suggestedSubstitution?.name || `Alternative ${item.ingredientName}`;
+      if (this.suppliers.length > 0 && item.deficitQuantity > 0) {
+        const ing = this.getIngredientById(item.ingredientId);
+        const supplierId = ing?.supplierId || this.suppliers[0].id;
+        const unitCost = ing?.unitCost || 200;
+        const qty = Math.ceil(item.deficitQuantity * ratio);
+        const po: DbPurchaseOrder = {
+          id: `po-sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          poNumber: `PO-SUB-${date.replace(/-/g, '')}-${String(this.purchaseOrders.length + 1).padStart(3, '0')}`,
+          supplierId,
+          orderDate: new Date().toLocaleDateString('en-CA'),
+          status: 'DRAFT',
+          totalCost: Math.round(qty * unitCost * 100) / 100,
+          items: [{ ingredientId: item.ingredientId, quantity: qty, unitCost }],
+          notes: `Substitution urgente prévue pour le ${date}`,
+        };
+        this.purchaseOrders.unshift(po);
+        poId = po.id;
+      }
+      substitutions.push({
+        ingredientId: item.ingredientId,
+        ingredientName: item.ingredientName,
+        substituteName: subName,
+        deficitQuantity: item.deficitQuantity,
+        unit: item.unit,
+        purchaseOrderId: poId,
+      });
+    }
+
+    if (substitutions.length > 0) {
+      this.notify(
+        'STAFF',
+        'SHORTAGE_SUBSTITUTION_APPLIED',
+        { date, count: substitutions.length },
+        undefined,
+        {
+          severity: 'WARNING',
+          targetRoles: ['OPERATIONS_MANAGER', 'CHEF_KITCHEN', 'PURCHASING_MANAGER'],
+          suggestedAction: `Valider les ${substitutions.length} substitution(s) et les bons de commande express générés pour le ${date}.`,
+        }
+      );
+      this.recordAuditEntry(actor, 'APPLY_SHORTAGE_SUBSTITUTIONS', 'PRODUCTION', date, undefined, {
+        serviceTime,
+        substitutions,
+      });
+      this.persist();
+    }
+
+    return {
+      date,
+      serviceTime,
+      appliedCount: substitutions.length,
+      substitutions,
+    };
+  }
+
+  // ========================================================
+  // Phase 2 — WhatsApp Factures & Programme Client (DOC-26)
+  // ========================================================
+  public sendInvoiceViaWhatsApp(
+    invoiceId: string,
+    actor?: { id: string; name: string }
+  ): { queued: boolean; message?: DbOutboundMessage; reason?: string } {
+    const invoice = this.invoices.find((i) => i.id === invoiceId);
+    if (!invoice) return { queued: false, reason: 'INVOICE_NOT_FOUND' };
+    const customer = this.getCustomerById(invoice.customerId);
+    if (!customer?.phone) return { queued: false, reason: 'CUSTOMER_PHONE_MISSING' };
+    const remaining = Math.max(0, Math.round((invoice.totalAmount - invoice.paidAmount) * 100) / 100);
+    const body =
+      `JANITOU FOOD — Facture ${invoice.invoiceNumber}\n` +
+      `Montant total : ${invoice.totalAmount.toLocaleString('fr-DZ')} DA\n` +
+      `Payé : ${invoice.paidAmount.toLocaleString('fr-DZ')} DA\n` +
+      `Reste à régler : ${remaining.toLocaleString('fr-DZ')} DA (Échéance : ${invoice.dueDate}).`;
+    const msg = this.enqueueWhatsAppMessage(customer.phone, body, invoice.invoiceNumber);
+    this.notify('CLIENT', 'INVOICE_WHATSAPP', { invoiceNumber: invoice.invoiceNumber, total: invoice.totalAmount }, customer.id);
+    this.recordAuditEntry(actor, 'SEND_INVOICE_WHATSAPP', 'INVOICE', invoice.id, undefined, { to: customer.phone });
+    this.persist();
+    return { queued: true, message: msg };
+  }
+
+  public sendWeeklyProgramViaWhatsApp(
+    customerId: string,
+    startDate?: string,
+    actor?: { id: string; name: string }
+  ): { queued: boolean; message?: DbOutboundMessage; reason?: string } {
+    const customer = this.getCustomerById(customerId);
+    if (!customer) return { queued: false, reason: 'CUSTOMER_NOT_FOUND' };
+    if (!customer.phone) return { queued: false, reason: 'CUSTOMER_PHONE_MISSING' };
+    const start = startDate || toIsoDate(new Date());
+    const weekly = this.getWeeklyMenuPlan(start);
+    const lines = weekly.slice(0, 7).map((d) => `• ${d.dayName} (${d.date}): ${d.mainName || 'Menu du jour'}`);
+    const body =
+      `JANITOU FOOD — Programme hebdomadaire (${customer.companyName || customer.contactName})\n` +
+      lines.join('\n') +
+      `\nConsultez & ajustez sur votre portail client.`;
+    const msg = this.enqueueWhatsAppMessage(customer.phone, body);
+    this.notify('CLIENT', 'WEEKLY_PROGRAM_WHATSAPP', { date: start }, customer.id);
+    this.recordAuditEntry(actor, 'SEND_WEEKLY_PROGRAM_WHATSAPP', 'CUSTOMER', customer.id, undefined, { to: customer.phone, startDate: start });
+    this.persist();
+    return { queued: true, message: msg };
+  }
+
+  // ========================================================
+  // Phase 2 — Workflow d'Approbation Multi-Niveaux (03)
+  // ========================================================
+  public listApprovalRequests(status?: DbApprovalRequest['status']): DbApprovalRequest[] {
+    if (status) return this.approvals.filter((a) => a.status === status);
+    return this.approvals;
+  }
+
+  public createApprovalRequest(
+    input: {
+      entityType: DbApprovalRequest['entityType'];
+      entityId: string;
+      requestType: string;
+      title: string;
+      reason: string;
+      amountDzd?: number;
+      payload?: Record<string, unknown>;
+    },
+    actor: { id: string; name: string }
+  ): DbApprovalRequest {
+    const request: DbApprovalRequest = {
+      id: `apr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      entityType: input.entityType,
+      entityId: input.entityId.trim(),
+      requestType: input.requestType.trim(),
+      title: input.title.trim(),
+      reason: input.reason.trim(),
+      amountDzd: typeof input.amountDzd === 'number' && Number.isFinite(input.amountDzd) ? input.amountDzd : undefined,
+      payload: input.payload,
+      requestedBy: actor.id,
+      requestedByName: actor.name,
+      requestedAt: new Date().toISOString(),
+      status: 'PENDING',
+    };
+    this.approvals.unshift(request);
+    const isCritical = (request.amountDzd || 0) >= 50000 || request.entityType === 'CONTRACT_EXCEPTION';
+    this.notify(
+      'STAFF',
+      'APPROVAL_REQUESTED',
+      { requestId: request.id, title: request.title, amount: request.amountDzd || 0 },
+      undefined,
+      {
+        severity: isCritical ? 'CRITICAL' : 'WARNING',
+        targetRoles: ['ADMIN', 'OPERATIONS_MANAGER', 'FINANCE_MANAGER', 'QUALITY_MANAGER'],
+        suggestedAction: `Examiner la demande #${request.id} (${request.title}) — Validation niveau 1 requise.`,
+      }
+    );
+    this.recordAuditEntry(actor, 'CREATE_APPROVAL_REQUEST', 'APPROVAL', request.id, undefined, request);
+    this.persist();
+    return request;
+  }
+
+  public reviewApprovalRequest(
+    approvalId: string,
+    decision: 'APPROVE' | 'REJECT',
+    notes: string | undefined,
+    actor: { id: string; name: string; role: StaffRole }
+  ): DbApprovalRequest {
+    const request = this.approvals.find((a) => a.id === approvalId);
+    if (!request) throw new Error('APPROVAL_NOT_FOUND');
+    if (request.status === 'APPROVED' || request.status === 'REJECTED') {
+      throw new Error('APPROVAL_ALREADY_FINALIZED');
+    }
+    const before = this.cloneSnapshot(request);
+    const now = new Date().toISOString();
+
+    if (decision === 'REJECT') {
+      request.status = 'REJECTED';
+      request.finalBy = actor.id;
+      request.finalByName = actor.name;
+      request.finalAt = now;
+      request.decisionNotes = notes?.trim() || 'Rejeté';
+      this.notify('STAFF', 'APPROVAL_REJECTED', { requestId: request.id, title: request.title }, undefined, {
+        severity: 'WARNING',
+        targetRoles: ['ADMIN', 'OPERATIONS_MANAGER', 'FINANCE_MANAGER'],
+      });
+    } else if (request.status === 'PENDING') {
+      const stage1EligibleRoles: StaffRole[] = [
+        'ADMIN',
+        'OPERATIONS_MANAGER',
+        'FINANCE_MANAGER',
+        'QUALITY_MANAGER',
+        'PURCHASING_MANAGER',
+      ];
+      if (!stage1EligibleRoles.includes(actor.role)) {
+        throw new Error('STAGE_1_APPROVAL_ROLE_REQUIRED');
+      }
+      if (request.requestedBy === actor.id && actor.role !== 'ADMIN') {
+        throw new Error('CANNOT_APPROVE_OWN_REQUEST');
+      }
+      request.status = 'STAGE_1_APPROVED';
+      request.stage1By = actor.id;
+      request.stage1ByName = actor.name;
+      request.stage1At = now;
+      request.decisionNotes = notes?.trim() || 'Validé Niveau 1 — en attente validation finale';
+      this.notify('STAFF', 'APPROVAL_STAGE_1', { requestId: request.id, title: request.title }, undefined, {
+        severity: 'INFO',
+        targetRoles: ['ADMIN', 'FINANCE_MANAGER', 'OPERATIONS_MANAGER'],
+        suggestedAction: `Validation finale (Niveau 2) requise pour "${request.title}".`,
+      });
+    } else {
+      const finalEligibleRoles: StaffRole[] = ['ADMIN', 'OPERATIONS_MANAGER', 'FINANCE_MANAGER'];
+      if (!finalEligibleRoles.includes(actor.role)) {
+        throw new Error('FINAL_APPROVAL_ROLE_REQUIRED');
+      }
+      request.status = 'APPROVED';
+      request.finalBy = actor.id;
+      request.finalByName = actor.name;
+      request.finalAt = now;
+      if (notes?.trim()) request.decisionNotes = notes.trim();
+
+      if (
+        request.entityType === 'INVOICE_DISCOUNT' &&
+        request.payload &&
+        (request.payload.type === 'PERCENT' || request.payload.type === 'FIXED') &&
+        typeof request.payload.value === 'number'
+      ) {
+        this.applyInvoiceDiscount(
+          request.entityId,
+          request.payload.type,
+          request.payload.value,
+          { id: actor.id, name: actor.name }
+        );
+      }
+      this.notify('STAFF', 'APPROVAL_GRANTED', { requestId: request.id, title: request.title }, undefined, {
+        severity: 'INFO',
+        targetRoles: ['ADMIN', 'OPERATIONS_MANAGER', 'FINANCE_MANAGER', 'QUALITY_MANAGER'],
+      });
+    }
+
+    this.recordAuditEntry(actor, `APPROVAL_${decision}`, 'APPROVAL', request.id, before, request);
+    this.persist();
+    return request;
   }
 }
 

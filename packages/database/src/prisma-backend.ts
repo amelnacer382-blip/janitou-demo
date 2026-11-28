@@ -52,6 +52,7 @@ function countRecords(state?: Omit<DatabaseState, 'metadata'>): { tables: Record
     trustedDevices: state?.trustedDevices?.length || 0,
     passwordResets: state?.passwordResets?.length || 0,
     ledgerEntries: state?.ledgerEntries?.length || 0,
+    approvals: state?.approvals?.length || 0,
   };
   return { tables, total: Object.values(tables).reduce((sum, count) => sum + count, 0) };
 }
@@ -98,30 +99,48 @@ export class PrismaStateBackend implements StateBackend {
     this.mirroredAuditIds = new Set(auditLogs.map((log) => log.id));
     const state = payload as DatabaseState;
     if (accounts.length > 0) {
-      const snapshotPhones = new Map<string, string>();
+      const snapshotExtras = new Map<
+        string,
+        {
+          phone?: string;
+          role?: string;
+          permissionOverrides?: { allow?: string[]; deny?: string[] };
+        }
+      >();
       for (const raw of state.staffUsers || []) {
-        if (raw && typeof raw === 'object' && 'id' in raw && 'phone' in raw) {
-          const id = (raw as { id?: unknown }).id;
-          const phone = (raw as { phone?: unknown }).phone;
-          if (typeof id === 'string' && typeof phone === 'string' && phone) {
-            snapshotPhones.set(id, phone);
+        if (raw && typeof raw === 'object' && 'id' in raw) {
+          const entry = raw as Record<string, unknown>;
+          const id = entry.id;
+          if (typeof id === 'string') {
+            snapshotExtras.set(id, {
+              phone: typeof entry.phone === 'string' && entry.phone ? entry.phone : undefined,
+              role: typeof entry.role === 'string' ? entry.role : undefined,
+              permissionOverrides:
+                entry.permissionOverrides && typeof entry.permissionOverrides === 'object'
+                  ? (entry.permissionOverrides as { allow?: string[]; deny?: string[] })
+                  : undefined,
+            });
           }
         }
       }
-      state.staffUsers = accounts.map((account) => ({
-        id: account.id,
-        email: account.email,
-        fullName: account.fullName,
-        phone: snapshotPhones.get(account.id),
-        role: account.role,
-        passwordSalt: account.passwordSalt,
-        passwordHash: account.passwordHash,
-        isActive: account.isActive,
-        createdAt: account.createdAt.toISOString(),
-        mfaSecret: account.mfaSecret ?? undefined,
-        mfaEnabled: account.mfaEnabled,
-        recoveryCodeHashes: account.recoveryCodeHashes,
-      }));
+      state.staffUsers = accounts.map((account) => {
+        const extra = snapshotExtras.get(account.id);
+        return {
+          id: account.id,
+          email: account.email,
+          fullName: account.fullName,
+          phone: extra?.phone,
+          role: extra?.role || account.role,
+          permissionOverrides: extra?.permissionOverrides,
+          passwordSalt: account.passwordSalt,
+          passwordHash: account.passwordHash,
+          isActive: account.isActive,
+          createdAt: account.createdAt.toISOString(),
+          mfaSecret: account.mfaSecret ?? undefined,
+          mfaEnabled: account.mfaEnabled,
+          recoveryCodeHashes: account.recoveryCodeHashes,
+        };
+      });
     }
     if (staffSessions.length > 0 || accounts.length > 0) {
       state.staffSessions = staffSessions.map((session) => ({
@@ -189,6 +208,21 @@ export class PrismaStateBackend implements StateBackend {
         beforeSnapshot: log.beforeSnapshot === undefined ? undefined : (log.beforeSnapshot as Prisma.InputJsonValue),
         afterSnapshot: log.afterSnapshot === undefined ? undefined : (log.afterSnapshot as Prisma.InputJsonValue),
       }));
+    const toRelationalRole = (rawRole: unknown): Role => {
+      const value = String(rawRole || 'OPERATIONS_MANAGER');
+      if (
+        value === 'ADMIN' ||
+        value === 'OPERATIONS_MANAGER' ||
+        value === 'CHEF_KITCHEN' ||
+        value === 'PURCHASING_MANAGER' ||
+        value === 'PACKING_LOGISTICS' ||
+        value === 'DELIVERY_DRIVER' ||
+        value === 'CLIENT'
+      ) {
+        return value as Role;
+      }
+      return 'OPERATIONS_MANAGER' as Role;
+    };
     await client.$transaction(async (tx) => {
       const userIds: string[] = [];
       for (const raw of staffUsers) {
@@ -198,7 +232,7 @@ export class PrismaStateBackend implements StateBackend {
         const data = {
           email: String(user.email).toLowerCase(),
           fullName: String(user.fullName),
-          role: user.role as Role,
+          role: toRelationalRole(user.role),
           passwordSalt: String(user.passwordSalt),
           passwordHash: String(user.passwordHash),
           isActive: user.isActive !== false,

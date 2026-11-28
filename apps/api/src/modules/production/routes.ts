@@ -33,6 +33,19 @@ export async function handleProductionRoutes(
     return true;
   }
 
+  if (pathname === '/api/v1/production/shortages/apply-substitutions' && method === 'POST') {
+    const body = await readJsonBody<{ date?: string; serviceTime?: MealServiceTime }>(req);
+    const date = body.date || new Date().toLocaleDateString('en-CA');
+    const actor = authenticatedStaff(req);
+    const result = janitouStore.applyShortageAutoSubstitution(
+      date,
+      body.serviceTime,
+      actor ? { id: actor.id, name: actor.fullName } : undefined
+    );
+    sendJson(res, 200, result);
+    return true;
+  }
+
   // Auto PO generation from deficits
   if (pathname === '/api/v1/production/auto-purchase-orders' && method === 'POST') {
     const body = await readJsonBody<{ date: string; serviceTime?: MealServiceTime }>(req);

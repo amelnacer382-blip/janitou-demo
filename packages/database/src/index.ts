@@ -49,6 +49,7 @@ export interface DatabaseState {
   trustedDevices?: unknown[];
   passwordResets?: unknown[];
   ledgerEntries?: unknown[];
+  approvals?: unknown[];
   advancedRules?: unknown;
   settings?: unknown;
   metadata?: {
@@ -108,6 +109,7 @@ function computeTables(state?: Omit<DatabaseState, 'metadata'> | null): Record<s
     trustedDevices: state?.trustedDevices?.length || 0,
     passwordResets: state?.passwordResets?.length || 0,
     ledgerEntries: state?.ledgerEntries?.length || 0,
+    approvals: state?.approvals?.length || 0,
   };
 }
 

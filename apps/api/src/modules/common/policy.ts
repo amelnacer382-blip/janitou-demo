@@ -1,4 +1,4 @@
-import type { StaffRole } from '../../data/mock-db.js';
+import type { DbStaffUser, StaffRole } from '../../data/mock-db.js';
 
 export type Permission =
   | 'customers.read'
@@ -23,27 +23,32 @@ export type Permission =
   | 'partners.write'
   | 'tasks.read'
   | 'tasks.write'
+  | 'approvals.read'
+  | 'approvals.write'
   | 'admin.system';
 
+export const ALL_PERMISSIONS: Permission[] = [
+  'customers.read', 'customers.write',
+  'recipes.read', 'recipes.write',
+  'menus.read', 'menus.write',
+  'orders.read', 'orders.write',
+  'production.read', 'production.write',
+  'purchasing.read', 'purchasing.write',
+  'delivery.read', 'delivery.write',
+  'accounting.read', 'accounting.write',
+  'analytics.read', 'audit.read',
+  'partners.read', 'partners.write',
+  'tasks.read', 'tasks.write',
+  'approvals.read', 'approvals.write',
+  'admin.system',
+];
+
 /**
- * Role → module permissions. This is the single matrix used by the legacy ERP
- * routes; the manager app applies the same intent through `managerOnly` /
- * `adminOnly` guards in `modules/simple/routes.ts`.
+ * Role → module permissions. Supports all 9 JANITOU FOOD staff profiles plus
+ * optional per-user permissionOverrides (allow/deny).
  */
 const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
-  ADMIN: [
-    'customers.read', 'customers.write',
-    'recipes.read', 'recipes.write',
-    'menus.read', 'menus.write',
-    'orders.read', 'orders.write',
-    'production.read', 'production.write',
-    'purchasing.read', 'purchasing.write',
-    'delivery.read', 'delivery.write',
-    'accounting.read', 'accounting.write',
-    'partners.read', 'partners.write',
-    'tasks.read', 'tasks.write',
-    'analytics.read', 'audit.read', 'admin.system',
-  ],
+  ADMIN: [...ALL_PERMISSIONS],
   OPERATIONS_MANAGER: [
     'customers.read', 'customers.write',
     'recipes.read', 'recipes.write',
@@ -55,6 +60,7 @@ const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
     'accounting.read', 'accounting.write',
     'partners.read', 'partners.write',
     'tasks.read', 'tasks.write',
+    'approvals.read', 'approvals.write',
     'analytics.read', 'audit.read',
   ],
   CHEF_KITCHEN: [
@@ -64,6 +70,7 @@ const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
     'production.read', 'production.write',
     'partners.read',
     'tasks.read', 'tasks.write',
+    'approvals.read', 'approvals.write',
   ],
   PURCHASING_MANAGER: [
     'recipes.read',
@@ -71,6 +78,7 @@ const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
     'purchasing.read', 'purchasing.write',
     'partners.read', 'partners.write',
     'tasks.read',
+    'approvals.read', 'approvals.write',
   ],
   PACKING_LOGISTICS: [
     'orders.read',
@@ -81,6 +89,36 @@ const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
   DELIVERY_DRIVER: [
     'delivery.read', 'delivery.write',
     'tasks.read',
+  ],
+  FINANCE_MANAGER: [
+    'customers.read',
+    'orders.read',
+    'purchasing.read',
+    'accounting.read', 'accounting.write',
+    'analytics.read',
+    'audit.read',
+    'approvals.read', 'approvals.write',
+    'tasks.read',
+  ],
+  QUALITY_MANAGER: [
+    'recipes.read', 'recipes.write',
+    'menus.read', 'menus.write',
+    'production.read', 'production.write',
+    'delivery.read',
+    'partners.read',
+    'analytics.read',
+    'audit.read',
+    'approvals.read', 'approvals.write',
+    'tasks.read', 'tasks.write',
+  ],
+  CUSTOMER_SUPPORT: [
+    'customers.read', 'customers.write',
+    'menus.read',
+    'orders.read', 'orders.write',
+    'delivery.read',
+    'accounting.read',
+    'approvals.read', 'approvals.write',
+    'tasks.read', 'tasks.write',
   ],
 };
 
@@ -111,6 +149,7 @@ const LEGACY_POLICIES: LegacyPolicy[] = [
   { prefix: '/api/v1/rules', permission: 'menus.write' },
   { prefix: '/api/v1/partners', permission: 'partners.read' },
   { prefix: '/api/v1/tasks', permission: 'tasks.read' },
+  { prefix: '/api/v1/approvals', permission: 'approvals.read' },
   { prefix: '/api/v1/emergency', permission: 'production.read' },
   { prefix: '/api/v1/system', permission: 'admin.system' },
 ];
@@ -128,6 +167,15 @@ export function permissionsForRole(role: StaffRole): Permission[] {
 
 export function hasPermission(role: StaffRole, permission: Permission): boolean {
   return ROLE_PERMISSIONS[role].includes(permission);
+}
+
+export function hasUserPermission(
+  user: Pick<DbStaffUser, 'role' | 'permissionOverrides'>,
+  permission: Permission
+): boolean {
+  if (user.permissionOverrides?.deny?.includes(permission)) return false;
+  if (user.permissionOverrides?.allow?.includes(permission)) return true;
+  return hasPermission(user.role, permission);
 }
 
 /**
@@ -154,4 +202,14 @@ export function canAccessLegacy(role: StaffRole, pathname: string, method: strin
   // may probe them; a new module without a policy must not be implicitly open.
   if (!permission) return role === 'ADMIN';
   return hasPermission(role, permission);
+}
+
+export function canAccessUserLegacy(
+  user: Pick<DbStaffUser, 'role' | 'permissionOverrides'>,
+  pathname: string,
+  method: string
+): boolean {
+  const permission = requiredLegacyPermission(pathname, method);
+  if (!permission) return user.role === 'ADMIN';
+  return hasUserPermission(user, permission);
 }

@@ -101,6 +101,28 @@ export async function handleCustomerRoutes(
     return true;
   }
 
+  const sendProgramMatch = pathname.match(/^\/api\/v1\/customers\/([^/]+)\/send-program-whatsapp$/);
+  if (sendProgramMatch && method === 'POST') {
+    const body = await readJsonBody<{ startDate?: string }>(req).catch(() => ({} as { startDate?: string }));
+    const actor = authenticatedStaff(req);
+    const result = janitouStore.sendWeeklyProgramViaWhatsApp(
+      sendProgramMatch[1],
+      body.startDate,
+      actor ? { id: actor.id, name: actor.fullName } : undefined
+    );
+    if (!result.queued) {
+      const status = result.reason === 'CUSTOMER_NOT_FOUND' ? 404 : 400;
+      const msg =
+        result.reason === 'CUSTOMER_NOT_FOUND'
+          ? `Client '${sendProgramMatch[1]}' introuvable.`
+          : 'Numéro de téléphone manquant pour l’envoi WhatsApp.';
+      sendError(res, status, status === 404 ? 'Not Found' : 'Validation Error', msg);
+      return true;
+    }
+    sendJson(res, 200, { queued: true, message: result.message });
+    return true;
+  }
+
   const customerDetailMatch = pathname.match(/^\/api\/v1\/customers\/([^/]+)$/);
   if (customerDetailMatch && method === 'GET') {
     const customerId = customerDetailMatch[1];

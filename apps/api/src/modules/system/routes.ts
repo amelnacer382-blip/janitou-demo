@@ -266,5 +266,88 @@ export async function handleSystemRoutes(
     return true;
   }
 
+  // Phase 2 — Workflow d'Approbation Multi-Niveaux (03)
+  if (pathname === '/api/v1/approvals') {
+    if (method === 'GET') {
+      const status = searchParams.get('status') as
+        | 'PENDING'
+        | 'STAGE_1_APPROVED'
+        | 'APPROVED'
+        | 'REJECTED'
+        | null;
+      sendJson(res, 200, { approvals: janitouStore.listApprovalRequests(status || undefined) });
+      return true;
+    }
+    if (method === 'POST') {
+      const staff = authenticatedStaff(req);
+      if (!staff) {
+        sendError(res, 401, 'Unauthorized', 'Session requise.');
+        return true;
+      }
+      const body = await readJsonBody<{
+        entityType?: 'INVOICE_DISCOUNT' | 'PURCHASE_ORDER' | 'SHORTAGE_OVERRIDE' | 'CONTRACT_EXCEPTION' | 'CREDIT_LIMIT';
+        entityId?: string;
+        requestType?: string;
+        title?: string;
+        reason?: string;
+        amountDzd?: number;
+        payload?: Record<string, unknown>;
+      }>(req);
+      if (!body.entityType || !body.entityId || !body.title || !body.reason) {
+        sendError(res, 400, 'Validation Error', 'entityType, entityId, title et reason sont requis.');
+        return true;
+      }
+      const request = janitouStore.createApprovalRequest(
+        {
+          entityType: body.entityType,
+          entityId: body.entityId,
+          requestType: body.requestType || body.entityType,
+          title: body.title,
+          reason: body.reason,
+          amountDzd: body.amountDzd,
+          payload: body.payload,
+        },
+        { id: staff.id, name: staff.fullName }
+      );
+      sendJson(res, 201, { approval: request });
+      return true;
+    }
+  }
+
+  const approvalReviewMatch = pathname.match(/^\/api\/v1\/approvals\/([^/]+)\/review$/);
+  if (approvalReviewMatch && method === 'PATCH') {
+    const staff = authenticatedStaff(req);
+    if (!staff) {
+      sendError(res, 401, 'Unauthorized', 'Session requise.');
+      return true;
+    }
+    const body = await readJsonBody<{ decision?: 'APPROVE' | 'REJECT'; notes?: string }>(req);
+    if (body.decision !== 'APPROVE' && body.decision !== 'REJECT') {
+      sendError(res, 400, 'Validation Error', 'decision doit être APPROVE ou REJECT.');
+      return true;
+    }
+    try {
+      const approval = janitouStore.reviewApprovalRequest(
+        approvalReviewMatch[1],
+        body.decision,
+        body.notes,
+        { id: staff.id, name: staff.fullName, role: staff.role }
+      );
+      sendJson(res, 200, { approval });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      const status =
+        code === 'APPROVAL_NOT_FOUND'
+          ? 404
+          : code === 'FINAL_APPROVAL_ROLE_REQUIRED' ||
+              code === 'STAGE_1_APPROVAL_ROLE_REQUIRED' ||
+              code === 'CANNOT_APPROVE_OWN_REQUEST'
+            ? 403
+            : 409;
+      sendError(res, status, 'Approval Error', code || 'Traitement impossible.');
+    }
+    return true;
+  }
+
   return false;
 }

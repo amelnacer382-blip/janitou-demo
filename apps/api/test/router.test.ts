@@ -239,7 +239,7 @@ test('HTTP Router End-to-End Suite', async (t) => {
     const reportsRes = await fetch(`${baseUrl}/api/v1/reports`);
     assert.equal(reportsRes.status, 200);
     const { reports } = await reportsRes.json() as { reports: unknown[] };
-    assert.equal(reports.length, 14);
+    assert.equal(reports.length, 45);
 
     const singleReportRes = await fetch(`${baseUrl}/api/v1/reports/1`);
     assert.equal(singleReportRes.status, 200);

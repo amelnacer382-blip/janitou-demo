@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { setSecurityHeaders, sendError, checkRateLimit } from './modules/common/http.js';
-import { canAccessLegacy } from './modules/common/policy.js';
+import { canAccessUserLegacy } from './modules/common/policy.js';
 import { handleCustomerRoutes } from './modules/customers/routes.js';
 import { handleRecipeRoutes } from './modules/recipes/routes.js';
 import { handleMenuRoutes } from './modules/menus/routes.js';
@@ -254,7 +254,7 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse): 
         return;
       }
       (req as IncomingMessage & { staffRole?: string }).staffRole = staff.role;
-      if (!canAccessLegacy(staff.role, pathname, method)) {
+      if (!canAccessUserLegacy(staff, pathname, method)) {
         sendError(res, 403, 'Forbidden', 'Permission insuffisante pour ce module.');
         return;
       }

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { MealServiceTime, type CustomReportQuery } from '@janitou/common';
 import { readJsonBody, sendJson, sendError, checkRoleAccess } from '../common/http.js';
 import { authenticatedStaff } from '../auth/session.js';
-import { janitouStore } from '../../services/store.js';
+import { janitouStore, OFFICIAL_REPORTS_CATALOG } from '../../services/store.js';
 
 export async function handleAnalyticsRoutes(
   req: IncomingMessage,
@@ -13,7 +13,7 @@ export async function handleAnalyticsRoutes(
 ): Promise<boolean> {
   // Financial analytics
   if (pathname === '/api/v1/analytics/financials' && method === 'GET') {
-    if (!checkRoleAccess(req, ['ADMIN', 'OPERATIONS_MANAGER'])) {
+    if (!checkRoleAccess(req, ['ADMIN', 'OPERATIONS_MANAGER', 'FINANCE_MANAGER'])) {
       sendError(res, 403, 'Forbidden', 'Accès interdit aux données financières pour ce profil.');
       return true;
     }
@@ -127,6 +127,27 @@ export async function handleAnalyticsRoutes(
     return true;
   }
 
+  // WhatsApp notification for an invoice (DOC-26)
+  const invoiceWhatsappMatch = pathname.match(/^\/api\/v1\/accounting\/invoices\/([^/]+)\/send-whatsapp$/);
+  if (invoiceWhatsappMatch && method === 'POST') {
+    const actor = authenticatedStaff(req);
+    const result = janitouStore.sendInvoiceViaWhatsApp(
+      invoiceWhatsappMatch[1],
+      actor ? { id: actor.id, name: actor.fullName } : undefined
+    );
+    if (!result.queued) {
+      const status = result.reason === 'INVOICE_NOT_FOUND' ? 404 : 400;
+      const msg =
+        result.reason === 'INVOICE_NOT_FOUND'
+          ? `Facture '${invoiceWhatsappMatch[1]}' introuvable.`
+          : 'Numéro de téléphone client manquant pour WhatsApp.';
+      sendError(res, status, status === 404 ? 'Not Found' : 'Validation Error', msg);
+      return true;
+    }
+    sendJson(res, 200, { queued: true, message: result.message });
+    return true;
+  }
+
   // Customer statement
   const statementMatch = pathname.match(/^\/api\/v1\/accounting\/statements\/([^/]+)$/);
   if (statementMatch && method === 'GET') {
@@ -140,25 +161,9 @@ export async function handleAnalyticsRoutes(
     return true;
   }
 
-  // Official Reports Hub
+  // Official Reports Hub (45 rapports officiels)
   if (pathname === '/api/v1/reports' && method === 'GET') {
-    const reportsCatalog = [
-      { id: 1, title: 'Commandes' },
-      { id: 2, title: 'Production (prévu/réel, surplus/pénuries)' },
-      { id: 3, title: 'Achats & réceptions' },
-      { id: 4, title: 'Suppléments' },
-      { id: 5, title: 'Emballage (individuel & collectif)' },
-      { id: 6, title: 'Distribution & tournées' },
-      { id: 7, title: 'Comptes clients & soldes' },
-      { id: 8, title: 'Clients & Hiérarchie sociétés/filiales' },
-      { id: 9, title: 'Statistiques consommation' },
-      { id: 10, title: 'Performance globale' },
-      { id: 11, title: 'Journal d’audit' },
-      { id: 12, title: 'Paiements & Reçus' },
-      { id: 13, title: 'Alternatives & Régimes spéciaux' },
-      { id: 14, title: 'Synthèse hebdomadaire 360°' },
-    ];
-    sendJson(res, 200, { reports: reportsCatalog });
+    sendJson(res, 200, { reports: OFFICIAL_REPORTS_CATALOG, total: OFFICIAL_REPORTS_CATALOG.length });
     return true;
   }
 
@@ -192,7 +197,7 @@ export async function handleAnalyticsRoutes(
 
   // Phase 2: Immutable Accounting Ledger & Cryptographic Verification (06)
   if (pathname === '/api/v1/accounting/ledger' && method === 'GET') {
-    if (!checkRoleAccess(req, ['ADMIN', 'OPERATIONS_MANAGER'])) {
+    if (!checkRoleAccess(req, ['ADMIN', 'OPERATIONS_MANAGER', 'FINANCE_MANAGER'])) {
       sendError(res, 403, 'Forbidden', 'Accès réservé à la direction financière.');
       return true;
     }
@@ -203,7 +208,7 @@ export async function handleAnalyticsRoutes(
   }
 
   if (pathname === '/api/v1/accounting/ledger/verify' && method === 'GET') {
-    if (!checkRoleAccess(req, ['ADMIN', 'OPERATIONS_MANAGER'])) {
+    if (!checkRoleAccess(req, ['ADMIN', 'OPERATIONS_MANAGER', 'FINANCE_MANAGER'])) {
       sendError(res, 403, 'Forbidden', 'Accès réservé à la direction financière.');
       return true;
     }
