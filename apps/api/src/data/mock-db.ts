@@ -290,6 +290,13 @@ export interface DbDeliveryRun {
   vehicleType?: 'MOTO' | 'VAN' | 'TRUCK';
   capacityMaxPortions?: number;
   loadPortions?: number;
+  liveLocation?: {
+    lat: number;
+    lng: number;
+    updatedAt: string;
+    accuracyMeters?: number;
+    updatedBy?: string;
+  };
 }
 
 export interface DbVehicle {

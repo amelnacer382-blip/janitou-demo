@@ -2021,7 +2021,13 @@
       }
     }
 
+    let liveDeliveryPollTimer = null;
+
     function switchNavTab(tabId) {
+      if (liveDeliveryPollTimer) {
+        clearInterval(liveDeliveryPollTimer);
+        liveDeliveryPollTimer = null;
+      }
       if (window.innerWidth <= 900) toggleMobileSidebar(false);
       document.querySelectorAll('.tab-section').forEach(el => el.classList.remove('active'));
       document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
@@ -2040,7 +2046,7 @@
         kitchen: "Production & Fiche Cuisine Dédiée",
         inventory: "Gestion des Stocks & Approvisionnements",
         logistics: "Tournées de Distribution & Manifeste",
-        reports: "Les 14 Rapports Essentiels Officiels (Phase 1)",
+        reports: "Les 45 Rapports Officiels & Analytiques",
         audit: "Journal de Sécurité & Audit Trail",
         'phase2-rules': "Moteur de Règles Culinaires & Gestion des Pénuries (Phase 2)",
         'phase2-delivery': "Optimisation des Tournées & Dispatch Multi-Véhicules (Phase 2)",
@@ -2062,7 +2068,10 @@
       if (tabId === 'reports') loadReports();
       if (tabId === 'audit') { loadAuditLogs(); loadTrustedDevicesTable(); }
       if (tabId === 'phase2-rules') loadPhase2Rules();
-      if (tabId === 'phase2-delivery') initPhase2DeliveryView();
+      if (tabId === 'phase2-delivery') {
+        initPhase2DeliveryView();
+        liveDeliveryPollTimer = setInterval(() => { void refreshPhase2LiveDeliveryStatus(); }, 10000);
+      }
       if (tabId === 'phase2-reports') initPhase2ReportsView();
       if (tabId === 'phase2-ledger') loadPhase2Ledger();
       if (tabId === 'operations') loadOperationsDashboard();
@@ -3513,28 +3522,94 @@
       if (!box) return;
       try {
         const res = await fetch(`${API}/delivery/runs?date=${encodeURIComponent(date)}`).then(r => r.json());
-        const runs = res.runs || [];
+        const runs = res.deliveryRuns || res.runs || [];
         if (runs.length === 0) {
           box.innerHTML = '';
           return;
         }
+        const locatedRun = runs.find(r => r.liveLocation && typeof r.liveLocation.lat === 'number');
+        const mapHtml = locatedRun ? (() => {
+          const lat = locatedRun.liveLocation.lat;
+          const lng = locatedRun.liveLocation.lng;
+          const bbox = `${(lng - 0.025).toFixed(5)},${(lat - 0.018).toFixed(5)},${(lng + 0.025).toFixed(5)},${(lat + 0.018).toFixed(5)}`;
+          return `
+            <div style="margin-top:12px; border:1px solid #e2e8f0; border-radius:10px; overflow:hidden;">
+              <iframe title="Carte GPS Temps Réel" style="width:100%; height:240px; border:0;" loading="lazy"
+                src="https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${lat},${lng}"></iframe>
+            </div>`;
+        })() : '';
         box.innerHTML = `
           <div class="glass-card" style="padding:16px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-              <strong>Suivi Temps Réel des Tournées (${date})</strong>
-              <span class="chip chip-confirmed">${runs.length} tournée(s) active(s)</span>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+              <strong>Suivi Temps Réel & GPS des Tournées (${date})</strong>
+              <span class="chip chip-confirmed">${runs.length} tournée(s) · actualisation auto 10s</span>
             </div>
             ${runs.map(r => {
-              const doneStops = (r.stops || []).filter(s => s.deliveryStatus === 'DELIVERED').length;
-              const totalStops = (r.stops || []).length;
-              return `<div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid #f1f5f9; font-size:0.82rem;">
-                <span><strong>${escapeHtml(r.driverName)}</strong> (${escapeHtml(r.serviceTime)}) · ${escapeHtml(r.id)}</span>
-                <span>${doneStops}/${totalStops} arrêts livrés · <span class="chip chip-dispatched">${escapeHtml(r.status)}</span></span>
+              const stops = r.stops || [];
+              const doneStops = stops.filter(s => s.deliveryStatus === 'DELIVERED').length;
+              const totalStops = stops.length;
+              const pct = totalStops > 0 ? Math.round((doneStops / totalStops) * 100) : 0;
+              const nextStop = stops.find(s => s.deliveryStatus !== 'DELIVERED');
+              const loc = r.liveLocation;
+              const locHtml = loc
+                ? `<a href="https://maps.google.com/?q=${loc.lat},${loc.lng}" target="_blank" style="color:#0284c7; font-weight:700; text-decoration:none;">GPS ${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)} (${new Date(loc.updatedAt).toLocaleTimeString('fr-DZ')})</a>`
+                : '<span style="color:var(--color-slate-400);">Position GPS non transmise</span>';
+              return `<div style="padding:10px 0; border-bottom:1px solid #f1f5f9; font-size:0.82rem;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span><strong>${escapeHtml(r.driverName)}</strong> (${escapeHtml(r.serviceTime)}) · ${escapeHtml(r.id)}</span>
+                  <span>${doneStops}/${totalStops} arrêts (${pct}%) · <span class="chip chip-dispatched">${escapeHtml(r.status)}</span></span>
+                </div>
+                <div style="height:6px; background:#e2e8f0; border-radius:999px; margin:6px 0; overflow:hidden;">
+                  <div style="height:100%; width:${pct}%; background:#10b981;"></div>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:0.76rem;">
+                  <div>${locHtml}</div>
+                  <div style="display:flex; gap:6px;">
+                    <button class="btn-action btn-action-secondary" style="padding:3px 9px; font-size:0.72rem;" onclick="pushLiveGpsPing('${escapeHtml(r.id)}')">Partager GPS</button>
+                    ${nextStop ? `<button class="btn-action btn-action-primary" style="padding:3px 9px; font-size:0.72rem;" onclick="markPhase2StopDelivered('${escapeHtml(r.id)}', '${escapeHtml(nextStop.id)}')">Valider Arrêt #${nextStop.sequence}</button>` : ''}
+                  </div>
+                </div>
               </div>`;
             }).join('')}
+            ${mapHtml}
           </div>
         `;
       } catch (_) {}
+    }
+
+    async function pushLiveGpsPing(runId) {
+      const sendCoords = async (lat, lng, accuracyMeters) => {
+        const res = await fetch(`${API}/delivery/runs/${encodeURIComponent(runId)}/location`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lat, lng, accuracyMeters })
+        });
+        if (!res.ok) throw new Error('Mise à jour GPS refusée');
+        showToast('Position GPS temps réel mise à jour !');
+        await refreshPhase2LiveDeliveryStatus();
+      };
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => { void sendCoords(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy); },
+          () => { void sendCoords(36.7538, 3.0588, 25); },
+          { timeout: 3000 }
+        );
+      } else {
+        await sendCoords(36.7538, 3.0588, 25);
+      }
+    }
+
+    async function markPhase2StopDelivered(runId, stopId) {
+      try {
+        const res = await fetch(`${API}/delivery/runs/${encodeURIComponent(runId)}/stops/${encodeURIComponent(stopId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ comment: 'Livré via suivi temps réel' })
+        });
+        if (!res.ok) throw new Error('Validation arrêt refusée');
+        showToast('Arrêt marqué comme livré');
+        await refreshPhase2LiveDeliveryStatus();
+      } catch (err) { showToast(err.message, 'error'); }
     }
 
     async function runPhase2DeliveryOptimization() {

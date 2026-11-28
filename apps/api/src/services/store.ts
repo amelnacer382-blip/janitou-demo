@@ -4218,6 +4218,41 @@ export class JanitouStore {
     return run;
   }
 
+  public updateDeliveryRunLocation(
+    runId: string,
+    coords: { lat: number; lng: number; accuracyMeters?: number; updatedBy?: string }
+  ): DbDeliveryRun | undefined {
+    const run = this.deliveryRuns.find((r) => r.id === runId);
+    if (!run) return undefined;
+    if (
+      typeof coords.lat !== 'number' ||
+      typeof coords.lng !== 'number' ||
+      !Number.isFinite(coords.lat) ||
+      !Number.isFinite(coords.lng) ||
+      coords.lat < -90 ||
+      coords.lat > 90 ||
+      coords.lng < -180 ||
+      coords.lng > 180
+    ) {
+      throw new Error('INVALID_COORDINATES');
+    }
+    run.liveLocation = {
+      lat: Math.round(coords.lat * 1_000_000) / 1_000_000,
+      lng: Math.round(coords.lng * 1_000_000) / 1_000_000,
+      updatedAt: new Date().toISOString(),
+      accuracyMeters:
+        typeof coords.accuracyMeters === 'number' && Number.isFinite(coords.accuracyMeters)
+          ? Math.round(coords.accuracyMeters)
+          : undefined,
+      updatedBy: coords.updatedBy,
+    };
+    if (run.status === 'PLANNED') {
+      run.status = 'DISPATCHED';
+    }
+    this.persist();
+    return run;
+  }
+
   // ==========================================
   // Packaging & Meal Box Label Generator
   // ==========================================

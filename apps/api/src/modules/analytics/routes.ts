@@ -100,15 +100,43 @@ export async function handleAnalyticsRoutes(
     }
   }
 
-  // Invoice discount — percentage or fixed amount, fully audited.
+  // Invoice discount — percentage or fixed amount, routes exceptional discounts (>15% or >10,000 DZD) through N1->N2 approvals for non-ADMIN.
   const invoiceDiscountMatch = pathname.match(/^\/api\/v1\/accounting\/invoices\/([^/]+)\/discount$/);
   if (invoiceDiscountMatch && method === 'PATCH') {
-    const body = await readJsonBody<{ type?: 'PERCENT' | 'FIXED'; value?: number }>(req);
+    const body = await readJsonBody<{ type?: 'PERCENT' | 'FIXED'; value?: number; reason?: string }>(req);
     if (!body.type || typeof body.value !== 'number') {
       sendError(res, 400, 'Validation Error', 'type et value sont requis.');
       return true;
     }
     const actor = authenticatedStaff(req);
+    const requiresWorkflow =
+      Boolean(actor && actor.role !== 'ADMIN') &&
+      ((body.type === 'PERCENT' && body.value > 15) || (body.type === 'FIXED' && body.value > 10000));
+    if (requiresWorkflow && actor) {
+      const targetInv = janitouStore.getInvoices().find((i) => i.id === invoiceDiscountMatch[1]);
+      if (!targetInv) {
+        sendError(res, 404, 'Not Found', `Facture '${invoiceDiscountMatch[1]}' introuvable.`);
+        return true;
+      }
+      const approval = janitouStore.createApprovalRequest(
+        {
+          entityType: 'INVOICE_DISCOUNT',
+          entityId: targetInv.id,
+          requestType: 'EXCEPTIONAL_DISCOUNT',
+          title: `Remise exceptionnelle ${targetInv.invoiceNumber} (${body.type === 'PERCENT' ? `${body.value}%` : `${body.value} DZD`})`,
+          reason: body.reason?.trim() || 'Dépassement du seuil standard (>15% ou >10 000 DZD)',
+          amountDzd: body.type === 'FIXED' ? body.value : Math.round((targetInv.totalAmount * body.value) / 100),
+          payload: { type: body.type, value: body.value },
+        },
+        { id: actor.id, name: actor.fullName }
+      );
+      sendJson(res, 202, {
+        pendingApproval: true,
+        approval,
+        message: 'Remise exceptionnelle soumise au workflow d’approbation multi-niveaux (N1 → N2).',
+      });
+      return true;
+    }
     try {
       const invoice = janitouStore.applyInvoiceDiscount(
         invoiceDiscountMatch[1],

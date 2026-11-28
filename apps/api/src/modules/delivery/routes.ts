@@ -84,6 +84,34 @@ export async function handleDeliveryRoutes(
     return true;
   }
 
+  // Live GPS tracking update for a delivery run
+  const deliveryLocationMatch = pathname.match(/^\/api\/v1\/delivery\/runs\/([^/]+)\/location$/);
+  if (deliveryLocationMatch && method === 'POST') {
+    const runId = deliveryLocationMatch[1];
+    const body = await readJsonBody<{ lat?: number; lng?: number; accuracyMeters?: number }>(req);
+    if (typeof body.lat !== 'number' || typeof body.lng !== 'number') {
+      sendError(res, 400, 'Validation Error', 'lat et lng numériques sont requis.');
+      return true;
+    }
+    const actor = authenticatedStaff(req);
+    try {
+      const updatedRun = janitouStore.updateDeliveryRunLocation(runId, {
+        lat: body.lat,
+        lng: body.lng,
+        accuracyMeters: body.accuracyMeters,
+        updatedBy: actor?.fullName,
+      });
+      if (!updatedRun) {
+        sendError(res, 404, 'Not Found', `Tournée '${runId}' introuvable.`);
+        return true;
+      }
+      sendJson(res, 200, { deliveryRun: updatedRun });
+    } catch {
+      sendError(res, 400, 'Validation Error', 'Coordonnées GPS invalides.');
+    }
+    return true;
+  }
+
   // Driver compensation calculation
   const driverCompensationMatch = pathname.match(/^\/api\/v1\/delivery\/runs\/([^/]+)\/compensation$/);
   if (driverCompensationMatch && method === 'GET') {

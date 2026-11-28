@@ -311,7 +311,7 @@ test('Phase 2 — Advanced Modules & Automation Suite', async (t) => {
     });
     assert.equal(supDenyRes.status, 403);
 
-    // Real driver assignment on Delivery Optimization
+    // Real driver assignment on Delivery Optimization + Live GPS tracking
     const optRes = await fetch(`${base}/api/v1/delivery/optimize-runs`, {
       method: 'POST',
       headers: authHeaders,
@@ -319,11 +319,42 @@ test('Phase 2 — Advanced Modules & Automation Suite', async (t) => {
     });
     assert.equal(optRes.status, 200);
     const optBody = (await optRes.json()) as {
-      optimization: { optimizedRuns: Array<{ driverName: string }> };
+      optimization: { optimizedRuns: Array<{ runId: string; driverName: string }> };
     };
     if (optBody.optimization.optimizedRuns.length > 0) {
-      assert.notEqual(optBody.optimization.optimizedRuns[0].driverName, 'Chauffeur Assigné');
-      assert.equal(optBody.optimization.optimizedRuns[0].driverName, drvUser.fullName);
+      const firstRun = optBody.optimization.optimizedRuns[0];
+      assert.notEqual(firstRun.driverName, 'Chauffeur Assigné');
+      assert.equal(firstRun.driverName, drvUser.fullName);
+
+      const drvToken = await login(base, drvUser.email, 'Driver@2026');
+      const gpsRes = await fetch(`${base}/api/v1/delivery/runs/${firstRun.runId}/location`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${drvToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lat: 36.7538, lng: 3.0588, accuracyMeters: 15 }),
+      });
+      assert.equal(gpsRes.status, 200);
+      const gpsBody = (await gpsRes.json()) as {
+        deliveryRun: { status: string; liveLocation?: { lat: number; lng: number } };
+      };
+      assert.equal(gpsBody.deliveryRun.status, 'DISPATCHED');
+      assert.equal(gpsBody.deliveryRun.liveLocation?.lat, 36.7538);
+    }
+
+    // Exceptional discount (>15%) by FINANCE_MANAGER auto-routes to multi-level approval (202)
+    const invTarget = janitouStore.getInvoices()[0];
+    if (invTarget) {
+      const excDiscRes = await fetch(`${base}/api/v1/accounting/invoices/${invTarget.id}/discount`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${finToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'PERCENT', value: 25 }),
+      });
+      assert.equal(excDiscRes.status, 202);
+      const excDiscBody = (await excDiscRes.json()) as {
+        pendingApproval: boolean;
+        approval: { id: string; status: string };
+      };
+      assert.equal(excDiscBody.pendingApproval, true);
+      assert.equal(excDiscBody.approval.status, 'PENDING');
     }
   }
 
