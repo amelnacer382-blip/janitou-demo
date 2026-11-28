@@ -2965,6 +2965,26 @@ export class JanitouStore {
     const customer = this.getCustomerById(data.customerId);
     const totalPortions = data.items.reduce((sum, item) => sum + item.portions, 0);
     const orderNumber = `JNT-${data.deliveryDate.replace(/-/g, '')}-${String(this.orders.length + 1).padStart(3, '0')}`;
+    const defaultPortionPrice =
+      data.serviceTime === MealServiceTime.LUNCH ? this.settings.lunchPrice : this.settings.dinnerPrice;
+    const mappedItems = data.items.map((it, idx) => {
+      const recipe = this.getRecipeById(it.recipeId);
+      const unitPrice = recipe?.price ?? defaultPortionPrice;
+      return {
+        id: `item-${Date.now()}-${idx}`,
+        recipeId: it.recipeId,
+        portions: it.portions,
+        specialNotes: it.specialNotes,
+        unitPrice,
+      };
+    });
+    const itemsTotal = mappedItems.reduce((sum, item) => sum + item.portions * (item.unitPrice || 0), 0);
+    const totalPrice =
+      totalPortions > 0
+        ? Math.round(
+            (itemsTotal + this.settings.deliveryPrice + this.settings.packagingPrice * totalPortions) * 100
+          ) / 100
+        : 0;
 
     const newOrder: DbOrder = {
       id: `ord-${Date.now()}`,
@@ -2976,20 +2996,18 @@ export class JanitouStore {
       totalPortions,
       deliveryAddress: data.deliveryAddress || (customer ? customer.deliveryAddress : ''),
       notes: data.notes,
-      items: data.items.map((it, idx) => ({
-        id: `item-${Date.now()}-${idx}`,
-        recipeId: it.recipeId,
-        portions: it.portions,
-        specialNotes: it.specialNotes,
-      })),
+      items: mappedItems,
       createdAt: new Date().toISOString(),
       orderType: 'EXCEPTIONAL',
       supplementsCost: 0,
-      totalPrice: 0,
+      totalPrice,
       isPaid: false,
     };
 
     this.orders.unshift(newOrder);
+    if (customer && newOrder.totalPrice > 0) {
+      this.issueOrderInvoice(customer, newOrder);
+    }
     this.persist();
     return newOrder;
   }
