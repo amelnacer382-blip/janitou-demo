@@ -1,5 +1,5 @@
 /* JANITOU FOOD — customer app shell cache. API and uploads stay network-only. */
-const CACHE_NAME = 'janitou-client-v4';
+const CACHE_NAME = 'janitou-client-v5';
 const SHELL = ['/client/', '/client/manifest.webmanifest', '/logo.png', '/app/icon-192.png'];
 
 self.addEventListener('install', (event) => {

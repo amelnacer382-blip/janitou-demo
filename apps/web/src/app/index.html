@@ -529,7 +529,7 @@
       <label style="display:flex;align-items:center;gap:8px;margin:6px 0 12px;font-size:0.78rem;color:var(--muted);"><input type="checkbox" name="trustDevice" style="width:auto;" /> الوثوق بهذا الجهاز</label>
       <button class="btn" type="submit">دخول</button>
       <button type="button" class="link" style="display:block;margin:10px auto 0;font-size:0.78rem;" onclick="openPasswordResetSheet()">نسيت كلمة المرور؟</button>
-      <p class="muted" style="text-align:center;margin-top:12px;">تجريبي: admin@janitou.dz / Janitou2026</p>
+      <p class="muted" style="text-align:center;margin-top:12px;">فضاء خاص بفريق وإدارة جانيتو فود</p>
     </form>
   </div>
   <div class="shell" id="appShell" style="display:none;">
@@ -588,6 +588,7 @@
         <div class="section-head" style="margin-top:4px;">
           <span class="muted">حسابات الفريق والصلاحيات</span>
           <div style="display:flex; gap:6px;">
+            <button class="link" style="color:var(--danger);" onclick="openPurgeDemoSheet()">تنظيف بيانات التجربة</button>
             <button class="link" id="openSessionsBtn">الجلسات</button>
             <button class="link" id="addUserBtn">+ مستخدم</button>
           </div>
@@ -2599,6 +2600,32 @@
         currentUser = null;
         showLogin();
       }
+    }
+
+    function openPurgeDemoSheet() {
+      const fr = LANG === 'fr';
+      openSheet(fr ? 'Passage en production réelle' : 'تنظيف بيانات التجربة', `
+        <p class="muted">${fr
+          ? 'Cette action supprime les clients, commandes, abonnements et factures de démonstration tout en conservant vos comptes équipe, recettes et réglages.'
+          : 'سيتم حذف العملاء والطلبات والفواتير التجريبية مع الاحتفاظ بحسابات الفريق والوصفات والإعدادات.'}</p>
+        <form id="purgeDemoForm">
+          <div class="field"><label>${fr ? 'Mot de passe Administrateur' : 'كلمة مرور المدير العام'}</label><input type="password" name="password" required /></div>
+          <button class="btn danger" type="submit">${fr ? 'Vider les données démo' : 'حذف بيانات التجربة'}</button>
+        </form>`);
+      $('#purgeDemoForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const password = String(new FormData(e.target).get('password') || '');
+        try {
+          await v1Api('/system/purge-demo', {
+            method: 'POST',
+            headers: { 'X-Reauth-Password': password },
+            body: '{}',
+          });
+          toast(fr ? 'Base nettoyée pour utilisation réelle' : 'تم تنظيف قاعدة البيانات للعمل الحقيقي');
+          closeSheet();
+          await loadHome();
+        } catch (err) { toast(err.message, true); }
+      });
     }
 
     function openPasswordResetSheet() {

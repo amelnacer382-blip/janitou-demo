@@ -623,7 +623,7 @@
       <p id="authSubtitle">اطلب وجبتك اليومية بسهولة</p>
     </div>
     <form id="loginForm" class="card" style="padding:16px;">
-      <div class="field"><label id="authPhoneLabel">رقم الهاتف</label><input type="tel" name="phone" inputmode="tel" autocomplete="tel" placeholder="0555 44 33 22" required /></div>
+      <div class="field"><label id="authPhoneLabel">رقم الهاتف</label><input type="tel" name="phone" inputmode="tel" autocomplete="tel" placeholder="05XX XX XX XX" required /></div>
       <div class="field">
         <label id="authPinLabel">رمز الدخول (4 أرقام)</label>
         <div class="password-wrapper">
@@ -634,7 +634,6 @@
         </div>
       </div>
       <button class="btn" type="submit" id="authSubmitBtn">دخول</button>
-      <p class="hint" id="authHint">نسخة تجريبية: 0555 44 33 22 — الرمز 1234</p>
     </form>
 
     <form id="registerForm" class="card" style="padding:16px; display:none;">
@@ -855,7 +854,6 @@
         const authPhone = $('#authPhoneLabel'); if (authPhone) authPhone.textContent = 'Numéro de téléphone';
         const authPin = $('#authPinLabel'); if (authPin) authPin.textContent = 'Code d’accès PIN (4 chiffres)';
         const authSubBtn = $('#authSubmitBtn'); if (authSubBtn) authSubBtn.textContent = 'Se connecter';
-        const authHint = $('#authHint'); if (authHint) authHint.textContent = 'Compte démo : 0555 44 33 22 — PIN 1234';
         const authNote = $('#authNote'); if (authNote) authNote.textContent = 'Compte créé par Janitou Food. Pour activer une routine d’entreprise, contactez-nous.';
         if ($('#regNameLabel')) $('#regNameLabel').textContent = 'Nom complet';
         if ($('#regCompanyLabel')) $('#regCompanyLabel').textContent = 'Entreprise (optionnel)';
@@ -1700,7 +1698,7 @@
       const phone = guestPhone();
       const lookup = `
         <form class="card" id="trackForm" style="padding:14px; margin-bottom:12px;">
-          <div class="field"><label>${fr ? 'Numéro de téléphone' : 'رقم الهاتف'}</label><input name="phone" type="tel" maxlength="20" value="${esc(phone)}" placeholder="${fr ? '0555 44 33 22' : '0555 44 33 22'}" required /></div>
+          <div class="field"><label>${fr ? 'Numéro de téléphone' : 'رقم الهاتف'}</label><input name="phone" type="tel" maxlength="20" value="${esc(phone)}" placeholder="05XX XX XX XX" required /></div>
           <div class="field"><label>${fr ? 'Numéro de commande (optionnel)' : 'رقم الطلب (اختياري)'}</label><input name="orderNumber" maxlength="40" placeholder="JNT-..." /></div>
           <button class="btn" type="submit">${fr ? 'Rechercher mes commandes' : 'عرض الطلبات'}</button>
         </form>`;

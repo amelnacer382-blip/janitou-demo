@@ -1006,8 +1006,9 @@ export class JanitouStore {
       }
     }
 
-    // Demo case for BR-003: inactive account awaiting administrative review.
-    if (!this.customers.some((customer) => customer.id === 'cust-review-demo')) {
+    const seedDemoClients = process.env.NODE_ENV !== 'production' && process.env.JANITOU_CLEAN_START !== '1';
+    // Demo case for BR-003: inactive account awaiting administrative review (disabled in production).
+    if (seedDemoClients && !this.customers.some((customer) => customer.id === 'cust-review-demo')) {
       const { salt, hash } = hashPin('1234');
       this.customers.push({
         id: 'cust-review-demo',
@@ -1032,17 +1033,19 @@ export class JanitouStore {
       changed = true;
     }
 
-    // Demo customer accounts: active, with the provisional PIN 1234.
-    for (const customer of this.customers) {
-      if (!customer.accountStatus) {
-        customer.accountStatus = 'ACTIVE';
-        changed = true;
-      }
-      if (!customer.pinHash || !customer.pinSalt) {
-        const { salt, hash } = hashPin('1234');
-        customer.pinSalt = salt;
-        customer.pinHash = hash;
-        changed = true;
+    // Backfill default active status/PIN only in non-production environments.
+    if (seedDemoClients) {
+      for (const customer of this.customers) {
+        if (!customer.accountStatus) {
+          customer.accountStatus = 'ACTIVE';
+          changed = true;
+        }
+        if (!customer.pinHash || !customer.pinSalt) {
+          const { salt, hash } = hashPin('1234');
+          customer.pinSalt = salt;
+          customer.pinHash = hash;
+          changed = true;
+        }
       }
     }
 
@@ -5972,6 +5975,32 @@ export class JanitouStore {
     );
     this.persist();
     return true;
+  }
+
+  public purgeDemoDataForProduction(actor: { id: string; name: string }): { clearedCollections: number } {
+    this.customers = [];
+    this.orders = [];
+    this.pendingOrders = [];
+    this.subscriptions = [];
+    this.invoices = [];
+    this.payments = [];
+    this.deliveryRuns = [];
+    this.productionBatches = [];
+    this.purchaseOrders = [];
+    this.workOrders = [];
+    this.kdsBatches = [];
+    this.notifications = [];
+    this.outboundMessages = [];
+    this.clientSessions = [];
+    this.alternativeHolds = [];
+    this.operationalPreps = [];
+    this.emergencyIncidents = [];
+    this.ledgerEntries = [];
+    this.recordAuditEntry(actor, 'PURGE_DEMO_DATA', 'DATABASE', 'main', undefined, {
+      kept: ['staffUsers', 'recipes', 'ingredients', 'workshops', 'vehicles', 'settings'],
+    });
+    this.persist();
+    return { clearedCollections: 18 };
   }
 }
 

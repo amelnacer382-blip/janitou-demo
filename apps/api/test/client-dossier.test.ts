@@ -334,4 +334,26 @@ test('Client Dossier Requirements — Partners, Operational Day, Tasks, Emergenc
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
     body: JSON.stringify({ allowClientSelfRegistration: false }),
   });
+
+  // 8. Purge demo operational data while keeping staff & catalogue
+  const purgeNoReauth = await fetch(`${base}/api/v1/system/purge-demo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+    body: '{}',
+  });
+  assert.equal(purgeNoReauth.status, 401);
+
+  const purgeOk = await fetch(`${base}/api/v1/system/purge-demo`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+      'X-Reauth-Password': 'Admin@2026',
+    },
+    body: '{}',
+  });
+  assert.equal(purgeOk.status, 200);
+  assert.equal(janitouStore.getCustomers().length, 0);
+  assert.ok(janitouStore.getStaffUsers().length >= 1);
+  assert.ok(janitouStore.getRecipes().length >= 1);
 });

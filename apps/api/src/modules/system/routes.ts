@@ -251,5 +251,20 @@ export async function handleSystemRoutes(
     return true;
   }
 
+  if (pathname === '/api/v1/system/purge-demo' && method === 'POST') {
+    const staff = authenticatedStaff(req);
+    if (!staff || !checkRoleAccess(req, ['ADMIN'])) {
+      sendError(res, 403, 'Forbidden', 'Opération réservée aux administrateurs.');
+      return true;
+    }
+    if (!reauthenticate(req, staff)) {
+      sendError(res, 401, 'REAUTH_REQUIRED', 'Confirmez votre mot de passe pour nettoyer les données démo.');
+      return true;
+    }
+    const result = janitouStore.purgeDemoDataForProduction({ id: staff.id, name: staff.fullName });
+    sendJson(res, 200, { message: 'Données démo purgées avec succès.', ...result });
+    return true;
+  }
+
   return false;
 }
