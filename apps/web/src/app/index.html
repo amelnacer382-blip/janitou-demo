@@ -528,8 +528,42 @@
       <div class="field" id="mfaField" style="display:none;"><label>رمز التحقق (6 أرقام أو رمز استرجاع)</label><input name="mfaCode" inputmode="numeric" autocomplete="one-time-code" /></div>
       <label style="display:flex;align-items:center;gap:8px;margin:6px 0 12px;font-size:0.78rem;color:var(--muted);"><input type="checkbox" name="trustDevice" style="width:auto;" /> الوثوق بهذا الجهاز</label>
       <button class="btn" type="submit">دخول</button>
+      <button type="button" class="btn secondary" id="openStaffSignupBtn" style="margin-top:8px;" onclick="toggleStaffAuthMode(true)">Sign Up — إنشاء حساب فريق</button>
       <button type="button" class="link" style="display:block;margin:10px auto 0;font-size:0.78rem;" onclick="openPasswordResetSheet()">نسيت كلمة المرور؟</button>
       <p class="muted" style="text-align:center;margin-top:12px;">فضاء خاص بفريق وإدارة جانيتو فود</p>
+    </form>
+
+    <form class="auth-card" id="signupForm" style="display:none;">
+      <img src="/logo.png" alt="JANITOU FOOD" />
+      <h1>جانيتو فود</h1>
+      <p>طلب حساب جديد (بانتظار موافقة الإدارة)</p>
+      <div class="field"><label>الاسم الكامل</label><input name="fullName" required minlength="2" maxlength="80" /></div>
+      <div class="field"><label>البريد الإلكتروني</label><input type="email" name="email" autocomplete="email" required /></div>
+      <div class="field"><label>رقم الهاتف</label><input type="tel" name="phone" autocomplete="tel" placeholder="0550 00 00 00" /></div>
+      <div class="field">
+        <label>الدور</label>
+        <select name="role">
+          <option value="OPERATIONS_MANAGER">مسؤول العمليات</option>
+          <option value="CHEF_KITCHEN">رئيس الورشة</option>
+          <option value="PURCHASING_MANAGER">مسؤول المشتريات</option>
+          <option value="PACKING_LOGISTICS">تغليف وتوزيع</option>
+          <option value="DELIVERY_DRIVER">سائق توصيل</option>
+          <option value="FINANCE_MANAGER">مسؤول المالية</option>
+          <option value="QUALITY_MANAGER">مسؤول الجودة</option>
+          <option value="CUSTOMER_SUPPORT" selected>خدمة العملاء</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>كلمة المرور</label>
+        <div class="password-wrapper">
+          <input type="password" id="staffSignupPasswordInput" name="password" minlength="8" autocomplete="new-password" required placeholder="8 أحرف على الأقل" />
+          <button type="button" class="password-toggle-btn" onclick="togglePasswordVisibility('staffSignupPasswordInput', this)" aria-label="إظهار / إخفاء كلمة المرور" title="إظهار / إخفاء">
+            <svg viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </div>
+      <button class="btn" type="submit" id="staffSignupSubmitBtn">إرسال طلب التسجيل</button>
+      <button type="button" class="btn secondary" id="backToStaffLoginBtn" style="margin-top:8px;" onclick="toggleStaffAuthMode(false)">العودة إلى تسجيل الدخول</button>
     </form>
   </div>
   <div class="shell" id="appShell" style="display:none;">
@@ -1415,6 +1449,12 @@
           body: fr
             ? `${data.orderNumber} — ${data.customer} — ${money(data.total)}`
             : `${data.orderNumber} — ${data.customer} — ${money(data.total)}`,
+        };
+      }
+      if (notification.type === 'STAFF_SIGNUP_REQUESTED') {
+        return {
+          title: fr ? 'Nouvelle demande de compte équipe' : 'طلب حساب فريق جديد',
+          body: `${data.fullName || ''} (${data.email || ''}) — ${data.role || ''}`,
         };
       }
       return { title: notification.type, body: '' };
@@ -2715,6 +2755,50 @@
           toast(fr ? 'Mot de passe mis à jour' : 'تم تحديث كلمة المرور');
           closeSheet();
         } catch (err) { toast(err.message, true); }
+      });
+    }
+
+    function toggleStaffAuthMode(signup) {
+      const loginForm = $('#loginForm');
+      const signupForm = $('#signupForm');
+      if (loginForm) loginForm.style.display = signup ? 'none' : '';
+      if (signupForm) signupForm.style.display = signup ? '' : 'none';
+    }
+
+    const staffSignupForm = $('#signupForm');
+    if (staffSignupForm) {
+      staffSignupForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = new FormData(event.target);
+        const submit = $('#staffSignupSubmitBtn');
+        const email = String(form.get('email') || '').trim();
+        if (submit) submit.disabled = true;
+        try {
+          const res = await fetch('/api/v1/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fullName: String(form.get('fullName') || '').trim(),
+              email,
+              phone: String(form.get('phone') || '').trim() || undefined,
+              role: String(form.get('role') || 'CUSTOMER_SUPPORT'),
+              password: String(form.get('password') || ''),
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.message || 'تعذر التسجيل');
+          toast(LANG === 'fr' ? 'Demande envoyée — en attente de validation Admin. Redirection vers Connexion.' : 'تم إرسال طلب التسجيل، بانتظار اعتماد الإدارة.');
+          event.target.reset();
+          toggleStaffAuthMode(false);
+          const loginEmail = $('#loginForm input[name="email"]');
+          const loginPass = $('#loginForm input[name="password"]');
+          if (loginEmail) loginEmail.value = email;
+          if (loginPass) loginPass.focus();
+        } catch (error) {
+          toast(error.message, true);
+        } finally {
+          if (submit) submit.disabled = false;
+        }
       });
     }
 

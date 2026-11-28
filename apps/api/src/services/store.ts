@@ -1450,6 +1450,7 @@ export class JanitouStore {
       phone?: string;
       role: StaffRole;
       password: string;
+      isActive?: boolean;
       permissionOverrides?: { allow?: string[]; deny?: string[] };
     },
     actor?: DbStaffUser
@@ -1468,7 +1469,7 @@ export class JanitouStore {
       permissionOverrides: data.permissionOverrides,
       passwordSalt: salt,
       passwordHash: hash,
-      isActive: true,
+      isActive: data.isActive ?? true,
       createdAt: new Date().toISOString(),
     };
     this.staffUsers.push(user);
@@ -1477,7 +1478,7 @@ export class JanitouStore {
       timestamp: new Date().toISOString(),
       userId: actor?.id || 'system',
       userName: actor?.fullName || 'System',
-      action: 'CREATE_USER',
+      action: user.isActive ? 'CREATE_USER' : 'STAFF_SIGNUP_REQUESTED',
       entityType: 'STAFF_USER',
       entityId: user.id,
       afterSnapshot: {
@@ -1485,9 +1486,23 @@ export class JanitouStore {
         fullName: user.fullName,
         phone: user.phone,
         role: user.role,
+        isActive: user.isActive,
         permissionOverrides: user.permissionOverrides,
       },
     });
+    if (!user.isActive) {
+      this.notify(
+        'STAFF',
+        'STAFF_SIGNUP_REQUESTED',
+        { userId: user.id, fullName: user.fullName, email: user.email, role: user.role },
+        undefined,
+        {
+          severity: 'WARNING',
+          targetRoles: ['ADMIN'],
+          suggestedAction: `Activer ou refuser la demande de compte pour ${user.fullName} (${user.email}) dans Utilisateurs.`,
+        }
+      );
+    }
     this.persist();
     return user;
   }

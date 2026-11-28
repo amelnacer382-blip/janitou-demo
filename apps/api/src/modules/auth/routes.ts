@@ -47,6 +47,17 @@ function tooManyAttempts(email: string): boolean {
   return attempt.count > 10;
 }
 
+const SELF_SIGNUP_ROLES = [
+  'OPERATIONS_MANAGER',
+  'CHEF_KITCHEN',
+  'PURCHASING_MANAGER',
+  'PACKING_LOGISTICS',
+  'DELIVERY_DRIVER',
+  'FINANCE_MANAGER',
+  'QUALITY_MANAGER',
+  'CUSTOMER_SUPPORT',
+] as const;
+
 export async function handleAuthRoutes(
   req: IncomingMessage,
   res: ServerResponse,
@@ -54,6 +65,72 @@ export async function handleAuthRoutes(
   method: string
 ): Promise<boolean> {
   if (!pathname.startsWith('/api/v1/auth')) return false;
+
+  if (pathname === '/api/v1/auth/register' && method === 'POST') {
+    let body: {
+      fullName?: string;
+      email?: string;
+      phone?: string;
+      password?: string;
+      role?: string;
+    };
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      sendError(res, 400, 'Validation Error', 'Corps JSON invalide.');
+      return true;
+    }
+    const email = sanitizeString(body.email || '').toLowerCase();
+    const fullName = sanitizeString(body.fullName || '');
+    const phone = body.phone ? sanitizeString(body.phone).slice(0, 30) : undefined;
+    const password = String(body.password || '');
+    const requestedRole = SELF_SIGNUP_ROLES.find((r) => r === body.role) || 'CUSTOMER_SUPPORT';
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      sendError(res, 400, 'Validation Error', 'البريد الإلكتروني غير صالح / Email invalide.');
+      return true;
+    }
+    if (fullName.length < 2 || fullName.length > 80) {
+      sendError(res, 400, 'Validation Error', 'الاسم الكامل غير صالح / Nom complet invalide.');
+      return true;
+    }
+    if (password.length < 8) {
+      sendError(res, 400, 'Validation Error', 'كلمة المرور يجب أن تحتوي على 8 أحرف على الأقل.');
+      return true;
+    }
+    if (tooManyAttempts(`reg:${email}`)) {
+      sendError(res, 429, 'Too Many Requests', 'محاولات كثيرة، أعد المحاولة لاحقاً.');
+      return true;
+    }
+    try {
+      const user = janitouStore.createStaffUser({
+        email,
+        fullName,
+        phone,
+        role: requestedRole,
+        password,
+        isActive: false,
+      });
+      sendJson(res, 201, {
+        registered: true,
+        pendingApproval: true,
+        message: 'تم إرسال طلب التسجيل، بانتظار تفعيل المدير العام.',
+        user: {
+          id: user.id,
+          email: user.email,
+          fullName: user.fullName,
+          role: user.role,
+          isActive: user.isActive,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'EMAIL_EXISTS') {
+        sendError(res, 409, 'Conflict', 'هذا البريد الإلكتروني مسجل مسبقاً.');
+        return true;
+      }
+      sendError(res, 500, 'Internal Error', 'تعذر إرسال طلب التسجيل.');
+    }
+    return true;
+  }
 
   if (pathname === '/api/v1/auth/login' && method === 'POST') {
     let body: {
@@ -81,12 +158,17 @@ export async function handleAuthRoutes(
       return true;
     }
     const user = janitouStore.getStaffUserByEmail(email);
-    if (
-      !user ||
-      !user.isActive ||
-      !verifyPin(password, user.passwordSalt, user.passwordHash)
-    ) {
+    if (!user || !verifyPin(password, user.passwordSalt, user.passwordHash)) {
       sendError(res, 401, 'Unauthorized', 'Email ou mot de passe incorrect.');
+      return true;
+    }
+    if (!user.isActive) {
+      sendError(
+        res,
+        401,
+        'AccountPendingApproval',
+        'حسابك بانتظار تفعيل المدير العام. / Compte en attente de validation Admin.'
+      );
       return true;
     }
     if (!user.mfaEnabled && user.role === 'ADMIN' && process.env.JANITOU_MFA_REQUIRED_ADMINS === '1') {
