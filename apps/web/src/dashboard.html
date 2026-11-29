@@ -27,13 +27,17 @@
           .then(function (data) {
             var switcher = document.getElementById('userRoleSwitcher');
             if (!switcher || !data.user) return;
+            var realRole = data.user.role || 'ADMIN';
             var option = Array.from(switcher.options).find(function (entry) {
-              return entry.value === 'ADMIN';
+              return entry.value === realRole;
             });
             if (option) switcher.value = option.value;
             switcher.disabled = true;
             var label = document.querySelector('.role-select');
-            if (label) label.title = data.user.fullName;
+            if (label) label.title = data.user.fullName + ' (' + realRole + ')';
+            if (typeof applyStaffRoleUi === 'function') {
+              applyStaffRoleUi(realRole, data.user.fullName);
+            }
           })
           .catch(function () {
             localStorage.removeItem(TOKEN_KEY);
@@ -744,9 +748,14 @@
       <div class="role-label">Mode d'accès opérationnel :</div>
       <select id="userRoleSwitcher" class="role-select" onchange="changeActiveRole(this.value)">
         <option value="ADMIN">Direction & Gérant (Admin)</option>
+        <option value="OPERATIONS_MANAGER">Responsable Opérations</option>
         <option value="CHEF_KITCHEN">Chef de Cuisine & Brigades</option>
-        <option value="PURCHASING">Responsable Achats & Stocks</option>
-        <option value="DELIVERY">Chauffeur & Logistique</option>
+        <option value="PURCHASING_MANAGER">Responsable Achats & Stocks</option>
+        <option value="PACKING_LOGISTICS">Conditionnement & Logistique</option>
+        <option value="DELIVERY_DRIVER">Chauffeur / Livreur</option>
+        <option value="FINANCE_MANAGER">Responsable Finance</option>
+        <option value="QUALITY_MANAGER">Responsable Qualité</option>
+        <option value="CUSTOMER_SUPPORT">Support & Relation Client</option>
       </select>
     </div>
 
@@ -2077,11 +2086,55 @@
       if (tabId === 'operations') loadOperationsDashboard();
     }
 
+    const ROLE_ALLOWED_TABS = {
+      ADMIN: null,
+      OPERATIONS_MANAGER: null,
+      CHEF_KITCHEN: ['orders', 'recipes', 'weekly', 'kds', 'kitchen', 'operations'],
+      PURCHASING_MANAGER: ['recipes', 'kitchen', 'inventory', 'operations'],
+      PACKING_LOGISTICS: ['orders', 'kds', 'kitchen', 'logistics', 'operations'],
+      DELIVERY_DRIVER: ['logistics', 'operations'],
+      FINANCE_MANAGER: ['overview', 'orders', 'billing', 'inventory', 'reports', 'audit', 'phase2-reports', 'phase2-ledger', 'operations'],
+      QUALITY_MANAGER: ['overview', 'recipes', 'weekly', 'kds', 'kitchen', 'logistics', 'reports', 'audit', 'phase2-rules', 'operations'],
+      CUSTOMER_SUPPORT: ['orders', 'billing', 'weekly', 'logistics', 'operations'],
+    };
+
+    function applyStaffRoleUi(realRole, fullName) {
+      currentRole = realRole;
+      const allowed = Object.prototype.hasOwnProperty.call(ROLE_ALLOWED_TABS, realRole)
+        ? ROLE_ALLOWED_TABS[realRole]
+        : null;
+      document.querySelectorAll('.nav-item[onclick*="switchNavTab"]').forEach((item) => {
+        const match = (item.getAttribute('onclick') || '').match(/switchNavTab\('([^']+)'\)/);
+        if (!match) return;
+        const tabId = match[1];
+        item.style.display = !allowed || allowed.includes(tabId) ? '' : 'none';
+      });
+      const defaultTabByRole = {
+        CHEF_KITCHEN: 'kds',
+        PURCHASING_MANAGER: 'inventory',
+        PACKING_LOGISTICS: 'logistics',
+        DELIVERY_DRIVER: 'logistics',
+        FINANCE_MANAGER: 'billing',
+        QUALITY_MANAGER: 'weekly',
+        CUSTOMER_SUPPORT: 'orders',
+      };
+      const targetTab = defaultTabByRole[realRole];
+      if (targetTab) {
+        switchNavTab(targetTab);
+      }
+      if (fullName) {
+        const roleBox = document.querySelector('.role-label');
+        if (roleBox) roleBox.textContent = `Connecté : ${fullName}`;
+      }
+    }
+
     function changeActiveRole(newRole) {
       currentRole = newRole;
       if (newRole === 'CHEF_KITCHEN') switchNavTab('kds');
-      else if (newRole === 'PURCHASING') switchNavTab('inventory');
-      else if (newRole === 'DELIVERY') switchNavTab('logistics');
+      else if (newRole === 'PURCHASING_MANAGER' || newRole === 'PURCHASING') switchNavTab('inventory');
+      else if (newRole === 'DELIVERY_DRIVER' || newRole === 'PACKING_LOGISTICS' || newRole === 'DELIVERY') switchNavTab('logistics');
+      else if (newRole === 'FINANCE_MANAGER') switchNavTab('billing');
+      else if (newRole === 'CUSTOMER_SUPPORT') switchNavTab('orders');
       else switchNavTab('overview');
       showToast(`Mode opérationnel : ${newRole}`);
     }
@@ -2091,10 +2144,11 @@
       document.getElementById('formDeliveryDate').value = today;
       document.getElementById('todayDatePill').innerHTML = `<svg class="btn-icon-svg" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg> Date : ${today}`;
 
+      const safeJson = (p) => fetch(p).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
       const [cRes, rRes, iRes] = await Promise.all([
-        fetch(API + '/customers').then(r => r.json()),
-        fetch(API + '/recipes').then(r => r.json()),
-        fetch(API + '/ingredients').then(r => r.json())
+        safeJson(API + '/customers'),
+        safeJson(API + '/recipes'),
+        safeJson(API + '/ingredients')
       ]);
 
       customersList = cRes.customers || [];
@@ -2576,15 +2630,20 @@
         notes: document.getElementById('payNotesInput').value
       };
 
-      await fetch(API + '/accounting/payments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      closePaymentModal();
-      showToast('Paiement encaissé et solde crédité !');
-      loadBilling();
+      try {
+        const res = await fetch(API + '/accounting/payments', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || 'Impossible d’encaisser le paiement');
+        closePaymentModal();
+        showToast('Paiement encaissé et solde crédité !');
+        loadBilling();
+      } catch (err) {
+        showToast(err.message || 'Erreur lors de l’encaissement', 'error');
+      }
     }
 
     async function openStatementModal(customerId) {
@@ -2921,10 +2980,16 @@
     }
 
     async function receivePO(id) {
-      await fetch(`${API}/purchasing/orders/${id}/receive`, { method: 'POST' });
-      showToast('Stock réceptionné et inventaire incrémenté !');
-      loadPOs();
-      loadInventoryData();
+      try {
+        const res = await fetch(`${API}/purchasing/orders/${encodeURIComponent(id)}/receive`, { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || 'Impossible de réceptionner le bon');
+        showToast('Stock réceptionné et inventaire incrémenté !');
+        loadPOs();
+        loadInventoryData();
+      } catch (err) {
+        showToast(err.message || 'Erreur lors de la réception', 'error');
+      }
     }
 
     async function loadLogisticsRuns() {
