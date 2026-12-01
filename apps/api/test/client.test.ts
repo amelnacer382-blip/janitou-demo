@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { MealServiceTime, OrderStatus } from '@janitou/common';
 import { handleRequest } from '../src/router.js';
 import { janitouStore } from '../src/services/store.js';
 import { runProgramOrderCycle } from '../src/services/program-scheduler.js';
@@ -21,7 +22,10 @@ test('Client app API — public catalogue, guest checkout and ordering', async (
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   const base = `http://127.0.0.1:${address.port}`;
-  t.after(() => server.close());
+  t.after(() => {
+    server.close();
+    janitouStore.resetToDefaults();
+  });
 
   const staffLogin = await fetch(`${base}/api/v1/auth/login`, {
     method: 'POST',
@@ -64,6 +68,8 @@ test('Client app API — public catalogue, guest checkout and ordering', async (
     assert.ok(html.includes('/client/manifest.webmanifest'));
     assert.ok(html.includes('navAccountLabel'));
     assert.ok(html.includes('loadOrders'));
+    assert.ok(html.includes('imgUrl'));
+    assert.ok(html.includes('API_ORIGIN'));
 
     const swRes = await fetch(`${base}/client/sw.js`);
     assert.equal(swRes.status, 200);
@@ -269,13 +275,20 @@ test('Client app API — public catalogue, guest checkout and ordering', async (
     assert.equal(duplicatePhone.res.status, 201);
     assert.equal(duplicatePhone.body.order.pending, true);
 
+    const cancelDuplicate = await json(
+      `/api/v1/client/guest-orders/${encodeURIComponent(duplicatePhone.body.order.orderNumber)}?phone=0699%2000%2011%2044`,
+      { method: 'DELETE' }
+    );
+    assert.equal(cancelDuplicate.res.status, 200);
+    assert.equal(cancelDuplicate.body.cancelled, true);
+
     const clients = await json('/api/v1/simple/clients');
     const client = clients.body.clients.find(
       (entry: { phone: string }) => entry.phone === '0699 00 11 44'
     );
     assert.ok(client);
     assert.equal(client.accountStatus, 'PENDING');
-    assert.equal(client.pendingOrders, 2);
+    assert.equal(client.pendingOrders, 1);
 
     const approved = await json(`/api/v1/simple/clients/${client.id}/status`, {
       method: 'PATCH',
@@ -285,12 +298,31 @@ test('Client app API — public catalogue, guest checkout and ordering', async (
     assert.equal(approved.res.status, 200);
 
     const after = await json('/api/v1/client/guest-orders?phone=0699%2000%2011%2044');
+    assert.equal(after.body.orders.length, 1);
     assert.ok(after.body.orders.every((order: { status: string }) => order.status === 'CONFIRMED'));
     assert.ok(
       janitouStore.outboundMessages.some(
         (message) => message.orderNumber === placed.body.order.orderNumber
       )
     );
+
+    // Dispatched guest order exposes live driver GPS location when a delivery run reports coordinates
+    const run = janitouStore.createDeliveryRun({
+      runDate: isoToday(),
+      serviceTime: MealServiceTime.LUNCH,
+      driverName: 'Livreur Test',
+      driverPhone: '0550 99 88 77',
+    });
+    const guestOrderRecord = janitouStore.getOrders().find((o) => o.orderNumber === placed.body.order.orderNumber);
+    assert.ok(guestOrderRecord);
+    guestOrderRecord.status = OrderStatus.DISPATCHED;
+    run.stops.push({ id: 'stop-gps-1', orderId: guestOrderRecord.id, sequence: 1, deliveryStatus: 'IN_TRANSIT' });
+    janitouStore.updateDeliveryRunLocation(run.id, { lat: 36.75, lng: 3.06, accuracyMeters: 12 });
+
+    const tracked = await json('/api/v1/client/guest-orders?phone=0699%2000%2011%2044');
+    assert.equal(tracked.res.status, 200);
+    assert.equal(tracked.body.orders[0].driverLocation?.lat, 36.75);
+    assert.equal(tracked.body.orders[0].driverLocation?.lng, 3.06);
   });
 
   await step('an active customer can order with packaging, alternatives and extras', async () => {

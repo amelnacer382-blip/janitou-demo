@@ -204,7 +204,7 @@ export interface DbInvoice {
 
 export interface DbOutboundMessage {
   id: string;
-  channel: 'WHATSAPP' | 'SMS';
+  channel: 'WHATSAPP' | 'SMS' | 'EMAIL';
   to: string;
   body: string;
   status: 'QUEUED' | 'SENT' | 'FAILED' | 'DISABLED';

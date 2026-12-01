@@ -2663,6 +2663,21 @@ export class JanitouStore {
     return order;
   }
 
+  private getOrderDriverLocation(
+    order: DbOrder
+  ): { lat: number; lng: number; updatedAt: string } | undefined {
+    if (order.status !== OrderStatus.DISPATCHED) return undefined;
+    const run = this.deliveryRuns.find(
+      (entry) => entry.liveLocation && entry.stops.some((stop) => stop.orderId === order.id)
+    );
+    if (!run?.liveLocation) return undefined;
+    return {
+      lat: run.liveLocation.lat,
+      lng: run.liveLocation.lng,
+      updatedAt: run.liveLocation.updatedAt,
+    };
+  }
+
   public getClientOrders(customerId: string): ClientOrderView[] {
     return this.orders
       .filter((order) => order.customerId === customerId)
@@ -2715,8 +2730,35 @@ export class JanitouStore {
             Date.now() <= deadline.getTime(),
           invoiceNumber: invoice?.invoiceNumber,
           isPaid: Boolean(order.isPaid),
+          driverLocation: this.getOrderDriverLocation(order),
         };
       });
+  }
+
+  public cancelPendingGuestOrder(customerId: string, orderNumber: string): DbOrder {
+    const index = this.pendingOrders.findIndex(
+      (order) => order.customerId === customerId && order.orderNumber === orderNumber
+    );
+    if (index === -1) throw new Error('ORDER_NOT_FOUND');
+    const [removed] = this.pendingOrders.splice(index, 1);
+    removed.status = OrderStatus.CANCELLED;
+    const customer = this.getCustomerById(customerId);
+    this.notify(
+      'STAFF',
+      'ORDER_CANCELLED',
+      {
+        orderNumber: removed.orderNumber,
+        customerName: customer?.companyName || customer?.contactName || '',
+        date: removed.deliveryDate,
+      },
+      undefined,
+      {
+        severity: 'INFO',
+        targetRoles: ['ADMIN', 'OPERATIONS_MANAGER', 'CUSTOMER_SUPPORT'],
+      }
+    );
+    this.persist();
+    return removed;
   }
 
   public getPendingClientOrders(customerId: string): ClientOrderView[] {
@@ -6400,6 +6442,16 @@ export class JanitouStore {
         id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         channel: 'WHATSAPP',
         to: whatsappRecipient,
+        body: `JANITOU FOOD — Code de réinitialisation : ${code}`,
+        status: 'QUEUED',
+        attempts: 0,
+        createdAt: new Date().toISOString(),
+      });
+    } else if (channel === 'EMAIL' && user.email) {
+      this.outboundMessages.push({
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        channel: 'EMAIL',
+        to: user.email,
         body: `JANITOU FOOD — Code de réinitialisation : ${code}`,
         status: 'QUEUED',
         attempts: 0,

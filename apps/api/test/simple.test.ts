@@ -4,8 +4,17 @@ import http from 'node:http';
 import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { handleRequest } from '../src/router.js';
+import { janitouStore } from '../src/services/store.js';
+import { addDaysIso, toIsoDate } from '../src/data/simple-demo.js';
+
+function futureSundayIso(minDaysAhead: number): string {
+  const base = addDaysIso(toIsoDate(new Date()), minDaysAhead);
+  const weekday = new Date(`${base}T12:00:00Z`).getUTCDay();
+  return addDaysIso(base, weekday === 0 ? 0 : 7 - weekday);
+}
 
 test('Simple mode API — mobile menu, dishes and settings', async (t) => {
+  janitouStore.resetToDefaults();
   const server = http.createServer((req, res) => {
     void handleRequest(req, res);
   });
@@ -16,7 +25,10 @@ test('Simple mode API — mobile menu, dishes and settings', async (t) => {
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   const base = `http://127.0.0.1:${address.port}`;
-  t.after(() => server.close());
+  t.after(() => {
+    server.close();
+    janitouStore.resetToDefaults();
+  });
 
   const loginResponse = await fetch(`${base}/api/v1/auth/login`, {
     method: 'POST',
@@ -52,7 +64,9 @@ test('Simple mode API — mobile menu, dishes and settings', async (t) => {
       body: JSON.stringify(body),
     });
 
-  const menuDate = '2026-12-01';
+  const menuDate = addDaysIso(toIsoDate(new Date()), 30);
+  const invalidMenuDate = addDaysIso(menuDate, 1);
+  const weekStart = futureSundayIso(35);
   const step = async (_name: string, fn: () => Promise<void>) => { await fn(); };
 
   await step('GET /app serves the mobile application shell', async () => {
@@ -127,12 +141,12 @@ test('Simple mode API — mobile menu, dishes and settings', async (t) => {
 
   await step('menu creation rejects unknown dishes and empty selections', async () => {
     const unknown = await post('/api/v1/simple/menu', {
-      date: '2026-12-02',
+      date: invalidMenuDate,
       lunchDishId: 'does-not-exist',
     });
     assert.equal(unknown.res.status, 404);
 
-    const empty = await post('/api/v1/simple/menu', { date: '2026-12-02' });
+    const empty = await post('/api/v1/simple/menu', { date: invalidMenuDate });
     assert.equal(empty.res.status, 400);
 
     const badDate = await post('/api/v1/simple/menu', {
@@ -199,11 +213,11 @@ test('Simple mode API — mobile menu, dishes and settings', async (t) => {
     assert.equal(second.res.status, 201);
 
     const firstMenu = await post('/api/v1/simple/menu', {
-      date: '2026-12-07',
+      date: addDaysIso(weekStart, 1),
       lunchDishId: first.body.dish.id,
     });
     const secondMenu = await post('/api/v1/simple/menu', {
-      date: '2026-12-08',
+      date: addDaysIso(weekStart, 2),
       lunchDishId: second.body.dish.id,
     });
     assert.equal(firstMenu.res.status, 201);
@@ -214,7 +228,9 @@ test('Simple mode API — mobile menu, dishes and settings', async (t) => {
       )
     );
 
-    const rules = await json('/api/v1/simple/menu/rules?from=2026-12-06&to=2026-12-12');
+    const rules = await json(
+      `/api/v1/simple/menu/rules?from=${weekStart}&to=${addDaysIso(weekStart, 6)}`
+    );
     assert.equal(rules.res.status, 200);
     assert.ok(
       rules.body.violations.some(

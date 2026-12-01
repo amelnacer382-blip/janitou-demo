@@ -661,7 +661,8 @@
 
   <script src="/app/i18n.js"></script>
   <script>
-    const API = '/api/v1/client';
+    const API_ORIGIN = '';
+    const API = `${API_ORIGIN}/api/v1/client`;
     const TOKEN_KEY = 'janitou_client_token';
     const LANG = localStorage.getItem('janitou_lang') === 'fr' ? 'fr' : 'ar';
     const AR = 'ar-DZ-u-nu-latn';
@@ -711,6 +712,13 @@
 
     function esc(value) {
       return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+    }
+    function imgUrl(url) {
+      const value = String(url ?? '');
+      if (!value) return '';
+      if (/^https?:\/\//i.test(value) || value.startsWith('data:')) return value;
+      if (API_ORIGIN && value.startsWith('/uploads/')) return API_ORIGIN + value;
+      return value;
     }
     function togglePasswordVisibility(inputRef, btn) {
       const input = typeof inputRef === 'string' ? document.getElementById(inputRef) || document.querySelector(`input[name="${inputRef}"]`) : inputRef;
@@ -934,7 +942,7 @@
     function catalogueCard(dish) {
       const canOrder = true;
       return `<article class="catalog-card">
-        <div class="photo">${dish.photoUrl ? `<img src="${esc(dish.photoUrl)}" alt="${esc(dish.displayName)}" loading="lazy" />` : `<div class="fallback">${esc(dish.displayName.charAt(0))}</div>`}</div>
+        <div class="photo">${dish.photoUrl ? `<img src="${esc(imgUrl(dish.photoUrl))}" alt="${esc(dish.displayName)}" loading="lazy" />` : `<div class="fallback">${esc(dish.displayName.charAt(0))}</div>`}</div>
         <div class="body">
           <span class="cat">${esc(categoryLabel(dish.category))}</span>
           <b>${esc(dish.displayName)}</b>
@@ -945,7 +953,7 @@
 
     function dishCard(dish, label, price) {
       return `<div class="dish">
-        ${dish.photoUrl ? `<img src="${esc(dish.photoUrl)}" alt="${esc(dish.displayName)}" loading="lazy" />` : `<div class="fallback">${esc(dish.displayName.charAt(0))}</div>`}
+        ${dish.photoUrl ? `<img src="${esc(imgUrl(dish.photoUrl))}" alt="${esc(dish.displayName)}" loading="lazy" />` : `<div class="fallback">${esc(dish.displayName.charAt(0))}</div>`}
         <div class="meta"><small>${label}</small><b>${esc(dish.displayName)}</b><div class="price">${money(price)}</div></div>
       </div>`;
     }
@@ -991,7 +999,7 @@
           <div class="service-card">
             <div class="service-badge">${ICONS.sun} ${fr ? 'Déjeuner' : 'الغداء'}</div>
             <div class="dish-img">
-              ${day.lunch.photoUrl ? `<img src="${esc(day.lunch.photoUrl)}" alt="${esc(day.lunch.displayName)}" loading="lazy" />` : `<div class="fallback">${esc(day.lunch.displayName.charAt(0))}</div>`}
+              ${day.lunch.photoUrl ? `<img src="${esc(imgUrl(day.lunch.photoUrl))}" alt="${esc(day.lunch.displayName)}" loading="lazy" />` : `<div class="fallback">${esc(day.lunch.displayName.charAt(0))}</div>`}
             </div>
             <div class="body">
               <div class="dish-title">${esc(day.lunch.displayName)}</div>
@@ -1013,7 +1021,7 @@
           <div class="service-card">
             <div class="service-badge">${ICONS.moon} ${fr ? 'Dîner' : 'العشاء'}</div>
             <div class="dish-img">
-              ${day.dinner.photoUrl ? `<img src="${esc(day.dinner.photoUrl)}" alt="${esc(day.dinner.displayName)}" loading="lazy" />` : `<div class="fallback">${esc(day.dinner.displayName.charAt(0))}</div>`}
+              ${day.dinner.photoUrl ? `<img src="${esc(imgUrl(day.dinner.photoUrl))}" alt="${esc(day.dinner.displayName)}" loading="lazy" />` : `<div class="fallback">${esc(day.dinner.displayName.charAt(0))}</div>`}
             </div>
             <div class="body">
               <div class="dish-title">${esc(day.dinner.displayName)}</div>
@@ -1055,8 +1063,8 @@
             ${altsCount > 0 ? `
               <div class="routine-alts">
                 <span>${ICONS.list} ${fr ? `+ ${altsCount} alternatives` : `+ ${altsCount} بدائل متاحة`}</span>
-                ${isAuth && canOpenRoutine
-                  ? `<button type="button" class="link" style="font-size:0.74rem;font-weight:800;color:var(--teal-dark);" onclick="openRoutineOrder('${day.date}')">${fr ? 'Choisir' : 'اختيار بديل'}</button>`
+                ${canOpenRoutine
+                  ? `<button type="button" class="link" style="font-size:0.74rem;font-weight:800;color:var(--teal-dark);" onclick="${isAuth ? `openRoutineOrder('${day.date}')` : `openCatalogueOrder('', '${day.date}', 'LUNCH')`}">${fr ? 'Choisir' : 'اختيار بديل'}</button>`
                   : `<small style="color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:60%;">${esc(altsSummary)}</small>`}
               </div>
             ` : ''}
@@ -1175,7 +1183,7 @@
           <div class="mini-head">${fr ? 'Choisissez les plats' : 'اختر الأطباق'}</div>
           ${dishes.map((dish) => `
             <div class="catalog-row">
-              ${dish.photoUrl ? `<img src="${esc(dish.photoUrl)}" alt="" />` : `<span class="fallback">${esc(dish.displayName.charAt(0))}</span>`}
+              ${dish.photoUrl ? `<img src="${esc(imgUrl(dish.photoUrl))}" alt="" />` : `<span class="fallback">${esc(dish.displayName.charAt(0))}</span>`}
               <div class="grow"><b>${esc(dish.displayName)}</b><small>${money(dish.price)} · ${esc(categoryLabel(dish.category))}</small></div>
               <div class="stepper" data-cat-dish="${esc(dish.id)}"><button type="button" data-step="-1">−</button><span>${draft[dish.id]}</span><button type="button" data-step="1">+</button></div>
             </div>`).join('')}
@@ -1298,8 +1306,16 @@
             <button class="btn secondary" style="margin-top:8px;" onclick="closeSheet()">${fr ? 'Fermer' : 'إغلاق'}</button>
           `);
         } catch (error) {
-          toast(error.message, true);
-          submit.disabled = false;
+          if (!navigator.onLine || error instanceof TypeError) {
+            localStorage.setItem('janitou_guest_contact', JSON.stringify(contact));
+            localStorage.setItem('janitou_guest_phone', contact.phone);
+            state.guestPhone = contact.phone;
+            await queuePending('/guest-orders', 'POST', payload);
+            closeSheet();
+          } else {
+            toast(error.message, true);
+            submit.disabled = false;
+          }
         }
       });
     }
@@ -1438,7 +1454,7 @@
           return sum + (extra ? extra.price * quantity : 0);
         }, 0);
         const billedPackMeals = meals > 0 ? meals : alternativeMeals;
-        total += state.config.deliveryPrice + state.config.packagingPrice * billedPackMeals;
+        total += totalMeals > 0 ? (state.config.deliveryPrice + state.config.packagingPrice * billedPackMeals) : 0;
         $('#orderTotal').textContent = money(total);
         document.querySelectorAll('[data-extra]').forEach((stepper) => {
           const quantity = draft.extras[stepper.dataset.extra] || 0;
@@ -1736,6 +1752,13 @@
       }
     }
 
+    function driverTrackLink(order, fr) {
+      const loc = order?.driverLocation;
+      if (!loc || typeof loc.lat !== 'number' || typeof loc.lng !== 'number') return '';
+      const coords = `${Number(loc.lat)},${Number(loc.lng)}`;
+      return `<a class="link" style="font-size:0.74rem;font-weight:800;display:inline-flex;align-items:center;gap:4px;margin-top:6px;text-decoration:none;" href="https://www.google.com/maps?q=${encodeURIComponent(coords)}" target="_blank" rel="noopener">${fr ? '📍 Suivre le livreur en direct' : '📍 تتبع الموزع مباشرة'}</a>`;
+    }
+
     function renderOrders() {
       const fr = LANG === 'fr';
       const isAuth = Boolean(token() && state.account);
@@ -1762,6 +1785,7 @@
                     ${order.isExceptionOverride ? `<span class="status progress">${fr ? 'Exception ponctuelle' : 'تعديل استثنائي'}</span>` : ''}
                     ${order.invoiceNumber ? `<span class="status ${order.isPaid ? 'done' : 'progress'}">${esc(order.invoiceNumber)} · ${order.isPaid ? (fr ? 'Payée' : 'مدفوعة') : (fr ? 'À régler' : 'غير مسددة')}</span>` : ''}
                   </div>
+                  ${driverTrackLink(order, fr)}
                 </div>
                 <span class="price-total">${money(order.totalPrice)}</span>
                 ${canEdit || canCancel ? `<div class="order-actions">
@@ -1783,22 +1807,27 @@
           <button class="btn" type="submit">${fr ? 'Rechercher mes commandes' : 'عرض الطلبات'}</button>
         </form>`;
       if (!phone) {
-        $('#ordersContent').innerHTML = `${lookup}<div class="empty">${fr ? 'Entrez votre numéro de téléphone pour afficher vos commandes.' : 'أدخل رقم الهاتف لعرض طلباتك.'}</div>`;
+        $('#ordersContent').innerHTML = `${pendingBanner()}${lookup}<div class="empty">${fr ? 'Entrez votre numéro de téléphone pour afficher vos commandes.' : 'أدخل رقم الهاتف لعرض طلباتك.'}</div>`;
       } else if (!state.orders.length) {
-        $('#ordersContent').innerHTML = `${lookup}<div class="empty">${fr ? 'Aucune commande trouvée pour ce numéro.' : 'لا توجد طلبات لهذا الرقم.'}</div>`;
+        $('#ordersContent').innerHTML = `${pendingBanner()}${lookup}<div class="empty">${fr ? 'Aucune commande trouvée pour ce numéro.' : 'لا توجد طلبات لهذا الرقم.'}</div>`;
       } else {
-        $('#ordersContent').innerHTML = `${lookup}<div class="list">${state.orders.map((order) => {
+        $('#ordersContent').innerHTML = `${pendingBanner()}${lookup}<div class="list">${state.orders.map((order) => {
           const status = STATUS[order.status] || { ar: order.status, fr: order.status, cls: '' };
           const statusLabel = fr ? (status.fr || status.ar) : status.ar;
           const serviceLabel = order.serviceTime === 'LUNCH' ? (fr ? 'Déjeuner' : 'غداء') : (fr ? 'Dîner' : 'عشاء');
+          const canCancelGuest = order.status === 'PENDING_APPROVAL' || order.status === 'DRAFT';
           return `<article class="card row-card" style="flex-wrap:wrap;">
             <div style="flex:1; min-width:0;">
               <strong>${esc(formatDay(order.deliveryDate))} ${esc(formatDate(order.deliveryDate))}</strong>
               <span>${order.totalPortions} ${fr ? 'portion(s)' : 'وجبة'} · <bdi>${esc(order.orderNumber)}</bdi> · ${serviceLabel}</span>
               ${order.items?.length ? `<small style="display:block;margin-top:4px;color:var(--muted);">${order.items.map((item) => `${esc(item.name)} ×${item.portions}`).join(' · ')}</small>` : ''}
               <span class="status ${status.cls}" style="display:inline-block; margin-top:6px;">${esc(statusLabel)}</span>
+              ${driverTrackLink(order, fr)}
             </div>
             <span class="price-total">${money(order.totalPrice)}</span>
+            ${canCancelGuest ? `<div class="order-actions">
+              <button type="button" class="cancel" data-cancel-guest-order="${esc(order.orderNumber)}">${fr ? 'Annuler' : 'إلغاء'}</button>
+            </div>` : ''}
           </article>`;
         }).join('')}</div>`;
       }
@@ -2002,7 +2031,7 @@
         toast(LANG === 'fr' ? 'Commande hors ligne envoyée' : 'تم إرسال الطلب المؤجل');
         await loadOrders();
         await loadMenu();
-        await loadNotifications();
+        if (token() && state.account) await loadNotifications();
       } catch {
         pending.attempts = (pending.attempts || 0) + 1;
         localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
@@ -2131,6 +2160,22 @@
           await api(`/orders/${cancelButton.dataset.cancelOrder}`, { method: 'DELETE' });
           toast(LANG === 'fr' ? 'Commande annulée' : 'تم إلغاء الطلب');
           await loadOrders();
+        } catch (error) {
+          toast(error.message, true);
+        }
+        return;
+      }
+
+      const cancelGuestButton = event.target.closest('[data-cancel-guest-order]');
+      if (cancelGuestButton) {
+        if (!confirm(LANG === 'fr' ? 'Annuler cette demande de commande ?' : 'إلغاء هذا الطلب؟')) return;
+        const phone = guestPhone();
+        try {
+          await api(`/guest-orders/${encodeURIComponent(cancelGuestButton.dataset.cancelGuestOrder)}?phone=${encodeURIComponent(phone)}`, {
+            method: 'DELETE',
+          });
+          toast(LANG === 'fr' ? 'Demande annulée' : 'تم إلغاء الطلب');
+          await loadGuestOrders();
         } catch (error) {
           toast(error.message, true);
         }
@@ -2319,7 +2364,7 @@
       void flushPending();
     });
 
-    if ('serviceWorker' in navigator) {
+    if ('serviceWorker' in navigator && location.pathname.startsWith('/client')) {
       navigator.serviceWorker.register('/client/sw.js', { scope: '/client/' }).catch(() => {});
     }
 

@@ -286,6 +286,7 @@ export interface ClientOrderView {
   editable: boolean;
   invoiceNumber?: string;
   isPaid: boolean;
+  driverLocation?: { lat: number; lng: number; updatedAt: string };
 }
 
 export interface NotificationView {

@@ -427,8 +427,40 @@ export async function handleClientRoutes(
         totalPrice: order.totalPrice,
         items: order.items || [],
         orderMode: order.orderMode || 'MENU',
+        ...(order.driverLocation ? { driverLocation: order.driverLocation } : {}),
       }));
     sendJson(res, 200, { orders });
+    return true;
+  }
+
+  const guestOrderMatch = pathname.match(/^\/api\/v1\/client\/guest-orders\/([^/]+)$/);
+  if (guestOrderMatch && method === 'DELETE') {
+    if (hitBucket(`guest-cancel:${clientIp(req)}`, 15)) {
+      sendError(res, 429, 'Too Many Requests', 'محاولات كثيرة، أعد المحاولة لاحقاً.');
+      return true;
+    }
+    const phone = sanitizeString(searchParams.get('phone') || '');
+    if (normalizePhone(phone).length < 9 || normalizePhone(phone).length > 15) {
+      sendError(res, 400, 'Validation Error', 'رقم الهاتف غير صحيح.');
+      return true;
+    }
+    const customer = janitouStore.getCustomerByPhone(phone);
+    if (!customer) {
+      sendError(res, 404, 'Order Rejected', ORDER_ERROR_MESSAGES.ORDER_NOT_FOUND);
+      return true;
+    }
+    const sessionCustomer = authenticatedCustomer(req);
+    if (Boolean(customer.pinHash) && sessionCustomer?.id !== customer.id) {
+      sendError(res, 401, 'Unauthorized', 'سجّل الدخول لإلغاء طلبات هذا الحساب.');
+      return true;
+    }
+    try {
+      const orderNumber = decodeURIComponent(guestOrderMatch[1]);
+      const cancelled = janitouStore.cancelPendingGuestOrder(customer.id, orderNumber);
+      sendJson(res, 200, { cancelled: true, orderNumber: cancelled.orderNumber, status: cancelled.status });
+    } catch (error) {
+      sendOrderError(res, error);
+    }
     return true;
   }
 

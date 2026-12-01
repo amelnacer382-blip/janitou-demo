@@ -1,6 +1,6 @@
-# JANITOU FOOD — Guide Utilisateur (Phase 1)
+# JANITOU FOOD — Guide Utilisateur (Phase 1 & Phase 2)
 
-Ce guide décrit l'utilisation quotidienne de la plateforme **JANITOU FOOD** pour l'ensemble des profils opérationnels.
+Ce guide décrit l'utilisation quotidienne de la plateforme **JANITOU FOOD** pour l'ensemble des profils opérationnels, l'administration avancée et les applications mobiles (`/dashboard`, `/app`, `/client`).
 
 ---
 
@@ -104,3 +104,36 @@ En cas de coupure internet ou de panne réseau :
    - Les volumes exacts à cuisiner par plat.
    - Le décompte précis des barquettes kraft et sacs d'emballage à préparer.
    - Les alternatives alimentaires et adresses de livraison des clients sensibles.
+3. En cas d'incident majeur, un responsable active l'état d'urgence, renseigne la chaîne d'escalade (titulaire + 2 suppléants) et réconcilie tous les conflits avant clôture.
+
+---
+
+## 11. Modules Avancés & Automatisation (Phase 2)
+
+### Moteur de Configuration des Règles
+- Depuis l'onglet **Règles & Paramètres**, l'administrateur ajuste dynamiquement le plafond hebdomadaire de pâtes, les interdictions frites/viande hachée le même jour, la durée max de préparation du samedi et la substitution automatique en cas de pénurie.
+
+### Approbations Multi-Niveaux (`N1 → N2`)
+- Les exceptions sensibles (remises facture > 15 % ou > 10 000 DZD, dérogations pénuries, achats express, exceptions contrat) passent automatiquement par une validation **Niveau 1** (Opérations/Finance/Qualité) puis une approbation finale **Niveau 2** (Direction / Admin), avec séparation stricte entre demandeur et valideur.
+
+### Simulation des Pénuries & Substitutions
+- L'écran de simulation anticipe les déficits matières, estime leur coût, priorise les clients Entreprises et permet d'appliquer les substitutions culinaires ou de générer les bons d'achat express en un clic.
+
+### Optimisation des Tournées & Suivi GPS Temps Réel
+- L'optimiseur regroupe automatiquement les arrêts par zones géographiques, vérifie les capacités des véhicules, affecte les chauffeurs actifs et calcule leurs indemnités.
+- Les livreurs remontent leur position GPS en direct ; la carte interactive est visible dans `/dashboard` et le lien de suivi en direct apparaît sur les commandes `DISPATCHED` dans `/client`.
+
+### Grand Livre Immuable SHA-256 & 45 Rapports
+- Chaque facture, paiement, remise et avoir est scellé dans une chaîne cryptographique **SHA-256** vérifiable à tout moment via l'outil d'intégrité comptable.
+- Le centre de rapports donne accès aux **45 rapports officiels** ainsi qu'au **Constructeur dynamique** filtrable par période et par client (export JSON/CSV).
+
+### 9 Profils RBAC, Sécurité & Notifications
+- **9 rôles dédiés** (`ADMIN`, `OPERATIONS_MANAGER`, `CHEF_KITCHEN`, `PURCHASING_MANAGER`, `PACKING_LOGISTICS`, `DELIVERY_DRIVER`, `FINANCE_MANAGER`, `QUALITY_MANAGER`, `CUSTOMER_SUPPORT`) avec permissions granulaires par utilisateur (`allow`/`deny`).
+- **MFA TOTP**, session unique `ADMIN`, ré-authentification par mot de passe sur backup/restore/purge, journal d'audit conservé 2 ans, récupération par **WhatsApp** (principal) ou **Email** (secours), et calendrier partageable `.ics`.
+
+---
+
+## 12. Applications Mobiles PWA (`/app` & `/client`)
+
+- **App Équipe (`/app`)** : interface mobile bilingue AR (RTL) / FR (LTR) pour publier le menu du jour, gérer le catalogue plats/photos, approuver les nouveaux clients, créditer les soldes et suivre les commandes.
+- **Portail Client (`/client`)** : catalogue public avec commande invité en attente de validation (`PENDING_APPROVAL`), annulation des demandes en attente, suivi par téléphone, programme hebdomadaire récurrent pour les abonnés, mode hors-ligne et suivi livreur en direct.

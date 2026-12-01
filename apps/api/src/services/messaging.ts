@@ -9,6 +9,8 @@ export interface MessagingConfig {
   twilioAccountSid?: string;
   twilioAuthToken?: string;
   twilioFrom?: string;
+  resendApiKey?: string;
+  emailFrom?: string;
   defaultCountryCode: string;
 }
 
@@ -21,6 +23,8 @@ function config(): MessagingConfig {
     twilioAccountSid: process.env.TWILIO_ACCOUNT_SID,
     twilioAuthToken: process.env.TWILIO_AUTH_TOKEN,
     twilioFrom: process.env.TWILIO_FROM_NUMBER,
+    resendApiKey: process.env.RESEND_API_KEY,
+    emailFrom: process.env.EMAIL_FROM,
     defaultCountryCode: process.env.MESSAGING_DEFAULT_COUNTRY_CODE || '213',
   };
 }
@@ -35,8 +39,13 @@ export function isSmsConfigured(): boolean {
   return Boolean(value.twilioAccountSid && value.twilioAuthToken && value.twilioFrom);
 }
 
+export function isEmailConfigured(): boolean {
+  const value = config();
+  return Boolean(value.resendApiKey && value.emailFrom);
+}
+
 export function isMessagingConfigured(): boolean {
-  return isWhatsAppConfigured() || isSmsConfigured();
+  return isWhatsAppConfigured() || isSmsConfigured() || isEmailConfigured();
 }
 
 function toE164(phone: string): string {
@@ -122,9 +131,41 @@ async function sendSms(to: string, body: string): Promise<void> {
   }
 }
 
+async function sendEmail(to: string, subject: string, body: string): Promise<void> {
+  const value = config();
+  if (!value.resendApiKey || !value.emailFrom) {
+    throw new Error('EMAIL_NOT_CONFIGURED');
+  }
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${value.resendApiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: value.emailFrom,
+      to: [to],
+      subject,
+      text: body,
+    }),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`EMAIL_${response.status}: ${detail.slice(0, 200)}`);
+  }
+}
+
 export async function sendOutboundMessage(
   message: DbOutboundMessage
-): Promise<'WHATSAPP' | 'SMS'> {
+): Promise<'WHATSAPP' | 'SMS' | 'EMAIL'> {
+  if (message.channel === 'EMAIL') {
+    const recipient = message.to.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(recipient)) {
+      throw new Error('INVALID_EMAIL');
+    }
+    await sendEmail(recipient, 'JANITOU FOOD — Notification', message.body);
+    return 'EMAIL';
+  }
   const to = toE164(message.to);
   if (!to) throw new Error('INVALID_PHONE');
   if (message.channel === 'SMS') {

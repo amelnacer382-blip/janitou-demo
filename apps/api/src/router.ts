@@ -92,7 +92,7 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse): 
   const method = req.method?.toUpperCase() || 'GET';
 
   // Apply OWASP Security Headers & Global CORS
-  setSecurityHeaders(res);
+  setSecurityHeaders(res, req);
 
   // Rate Limiting Protection (1200 req / min globally; auth routes enforce stricter per-account/IP limits)
   const rateLimit = checkRateLimit(req, 1200, 60000);

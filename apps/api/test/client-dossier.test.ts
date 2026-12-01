@@ -85,6 +85,13 @@ test('Client Dossier Requirements — Partners, Operational Day, Tasks, Emergenc
   janitouStore.requestStaffPasswordReset(noPhoneUser.email, 'WHATSAPP');
   assert.equal(janitouStore.outboundMessages.length, msgCountBefore);
 
+  // Email fallback queues an EMAIL reset code when requested
+  janitouStore.requestStaffPasswordReset(noPhoneUser.email, 'EMAIL');
+  const queuedEmailReset = janitouStore.outboundMessages.find(
+    (m) => m.channel === 'EMAIL' && m.to === 'nophone@janitou.dz' && m.body.includes('Code de réinitialisation')
+  );
+  assert.ok(queuedEmailReset);
+
   const resetConfirm = await fetch(`${base}/api/v1/auth/password-reset/confirm`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
