@@ -52,6 +52,9 @@ import {
   DbTrustedDevice,
   DbPasswordResetToken,
   DbApprovalRequest,
+  DbStaffShift,
+  DbStaffAttendance,
+  IngredientStorageType,
   PartnerQualityFlag,
   PartnerFailureReason,
   WorkshopStation,
@@ -122,6 +125,8 @@ const RESTORABLE_COLLECTIONS = [
   'passwordResets',
   'ledgerEntries',
   'approvals',
+  'staffShifts',
+  'staffAttendance',
 ] as const;
 
 type RestorableCollection = (typeof RESTORABLE_COLLECTIONS)[number];
@@ -188,6 +193,8 @@ export interface IngredientRequirement {
   totalDeficitCost: number;
   supplierId: string;
   supplierName: string;
+  storageType: IngredientStorageType;
+  purchasePhase: 'J-2_NON_PERISHABLE' | 'J-1_FRESH';
 }
 
 export interface ProductionPlanSummary {
@@ -355,17 +362,28 @@ export interface StaffSessionRecord {
   tokenHash: string;
   userId: string;
   expiresAt: string;
+  lastActivityAt?: string;
 }
 
 export interface ClientSessionRecord {
   tokenHash: string;
   customerId: string;
   expiresAt: string;
+  lastActivityAt?: string;
 }
 
 const STAFF_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const CLIENT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const DEFAULT_STAFF_IDLE_MINUTES = 60;
+const DEFAULT_CLIENT_IDLE_MINUTES = 1440;
 const AUDIT_RETENTION_YEARS = 2;
+
+function idleTimeoutMs(envVar: string, defaultMinutes: number): number {
+  const raw = process.env[envVar];
+  const minutes = raw !== undefined && raw !== '' ? Number(raw) : defaultMinutes;
+  if (!Number.isFinite(minutes) || minutes <= 0) return 0;
+  return minutes * 60 * 1000;
+}
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -474,6 +492,8 @@ export class JanitouStore {
   public advancedRules: AdvancedRulesConfig = { ...DEFAULT_ADVANCED_RULES };
   public ledgerEntries: ImmutableLedgerEntry[] = [];
   public approvals: DbApprovalRequest[] = [];
+  public staffShifts: DbStaffShift[] = [];
+  public staffAttendance: DbStaffAttendance[] = [];
   public settings: SimpleSettings = this.cloneSettings(DEFAULT_SIMPLE_SETTINGS);
   private db: StateBackend;
   private isEphemeral: boolean;
@@ -532,6 +552,12 @@ export class JanitouStore {
         this.approvals = Array.isArray(savedState.approvals)
           ? (savedState.approvals as DbApprovalRequest[])
           : [];
+        this.staffShifts = Array.isArray(savedState.staffShifts)
+          ? (savedState.staffShifts as DbStaffShift[])
+          : [];
+        this.staffAttendance = Array.isArray(savedState.staffAttendance)
+          ? (savedState.staffAttendance as DbStaffAttendance[])
+          : [];
         this.advancedRules = this.normalizeAdvancedRules(savedState.advancedRules);
         this.settings = this.normalizeSettings(savedState.settings);
         this.pruneSessions();
@@ -562,12 +588,24 @@ export class JanitouStore {
 
   private pruneSessions(): void {
     const now = Date.now();
-    this.staffSessions = this.staffSessions.filter(
-      (session) => Date.parse(session.expiresAt) > now
-    );
-    this.clientSessions = this.clientSessions.filter(
-      (session) => Date.parse(session.expiresAt) > now
-    );
+    const staffIdleMs = idleTimeoutMs('SESSION_IDLE_TIMEOUT_MINUTES', DEFAULT_STAFF_IDLE_MINUTES);
+    const clientIdleMs = idleTimeoutMs('CLIENT_SESSION_IDLE_TIMEOUT_MINUTES', DEFAULT_CLIENT_IDLE_MINUTES);
+    this.staffSessions = this.staffSessions.filter((session) => {
+      if (Date.parse(session.expiresAt) <= now) return false;
+      if (staffIdleMs > 0 && session.lastActivityAt) {
+        const last = Date.parse(session.lastActivityAt);
+        if (Number.isFinite(last) && now - last > staffIdleMs) return false;
+      }
+      return true;
+    });
+    this.clientSessions = this.clientSessions.filter((session) => {
+      if (Date.parse(session.expiresAt) <= now) return false;
+      if (clientIdleMs > 0 && session.lastActivityAt) {
+        const last = Date.parse(session.lastActivityAt);
+        if (Number.isFinite(last) && now - last > clientIdleMs) return false;
+      }
+      return true;
+    });
   }
 
   private snapshotState(): Omit<DatabaseState, 'metadata'> {
@@ -607,6 +645,8 @@ export class JanitouStore {
       outboundMessages: this.outboundMessages,
       ledgerEntries: this.ledgerEntries,
       approvals: this.approvals,
+      staffShifts: this.staffShifts,
+      staffAttendance: this.staffAttendance,
       advancedRules: this.advancedRules,
       settings: this.settings,
     };
@@ -690,6 +730,8 @@ export class JanitouStore {
     this.advancedRules = { ...DEFAULT_ADVANCED_RULES };
     this.ledgerEntries = [];
     this.approvals = [];
+    this.staffShifts = [];
+    this.staffAttendance = [];
     this.settings = this.cloneSettings(DEFAULT_SIMPLE_SETTINGS);
     this.staffSessions = [];
     this.clientSessions = [];
@@ -1376,6 +1418,7 @@ export class JanitouStore {
     if (pending.length === 0) return 0;
     this.pendingOrders = this.pendingOrders.filter((order) => order.customerId !== customer.id);
     for (const order of pending) {
+      this.consumeAlternatives(order.items, customer.id);
       order.status = OrderStatus.CONFIRMED;
       this.orders.push(order);
       this.issueOrderInvoice(customer, order);
@@ -1709,10 +1752,12 @@ export class JanitouStore {
     if (this.getStaffUserById(userId)?.role === 'ADMIN') {
       this.staffSessions = this.staffSessions.filter((session) => session.userId !== userId);
     }
+    const nowIso = new Date().toISOString();
     this.staffSessions.push({
       tokenHash: sha256(token),
       userId,
       expiresAt: new Date(Date.now() + STAFF_SESSION_TTL_MS).toISOString(),
+      lastActivityAt: nowIso,
     });
     await this.enqueuePersist();
     return token;
@@ -1720,7 +1765,10 @@ export class JanitouStore {
 
   public getStaffSessionUserId(token: string): string | undefined {
     this.pruneSessions();
-    return this.staffSessions.find((session) => session.tokenHash === sha256(token))?.userId;
+    const session = this.staffSessions.find((entry) => entry.tokenHash === sha256(token));
+    if (!session) return undefined;
+    session.lastActivityAt = new Date().toISOString();
+    return session.userId;
   }
 
   public async deleteStaffSession(token: string): Promise<void> {
@@ -1732,10 +1780,12 @@ export class JanitouStore {
   public async createClientSession(customerId: string): Promise<string> {
     const token = randomUUID();
     this.pruneSessions();
+    const nowIso = new Date().toISOString();
     this.clientSessions.push({
       tokenHash: sha256(token),
       customerId,
       expiresAt: new Date(Date.now() + CLIENT_SESSION_TTL_MS).toISOString(),
+      lastActivityAt: nowIso,
     });
     await this.enqueuePersist();
     return token;
@@ -1743,7 +1793,10 @@ export class JanitouStore {
 
   public getClientSessionCustomerId(token: string): string | undefined {
     this.pruneSessions();
-    return this.clientSessions.find((session) => session.tokenHash === sha256(token))?.customerId;
+    const session = this.clientSessions.find((entry) => entry.tokenHash === sha256(token));
+    if (!session) return undefined;
+    session.lastActivityAt = new Date().toISOString();
+    return session.customerId;
   }
 
   public async deleteClientSession(token: string): Promise<void> {
@@ -2618,10 +2671,10 @@ export class JanitouStore {
       totalPrice,
       isPaid: false,
     };
-    this.consumeAlternatives(items, customer.id);
     if (input.pending) {
       this.pendingOrders.push(order);
     } else {
+      this.consumeAlternatives(items, customer.id);
       this.orders.push(order);
       this.issueOrderInvoice(customer, order);
       this.notify(
@@ -3204,6 +3257,13 @@ export class JanitouStore {
       deficitCost += lineDeficitCost;
 
       const supplier = this.suppliers.find((s) => s.id === ing.supplierId);
+      const storageType: IngredientStorageType =
+        ing.storageType ||
+        (/frais|poulet|viande|oeuf|carotte|courgette|tomate|oignon|pomme/i.test(ing.name)
+          ? 'PERISHABLE_FRESH'
+          : 'NON_PERISHABLE');
+      const purchasePhase: 'J-2_NON_PERISHABLE' | 'J-1_FRESH' =
+        storageType === 'PERISHABLE_FRESH' ? 'J-1_FRESH' : 'J-2_NON_PERISHABLE';
 
       ingredientRequirements.push({
         ingredientId: ing.id,
@@ -3217,6 +3277,8 @@ export class JanitouStore {
         totalDeficitCost: lineDeficitCost,
         supplierId: ing.supplierId || '',
         supplierName: supplier ? supplier.name : 'Fournisseur non assigné',
+        storageType,
+        purchasePhase,
       });
     }
 
@@ -3243,46 +3305,86 @@ export class JanitouStore {
   }
 
   // ==========================================
-  // Purchasing & Inventory Automation
+  // Purchasing & Inventory Automation (DOC-09 §7: J-2 non-perishable / J-1 fresh)
   // ==========================================
   public generatePurchaseOrdersFromDeficits(date: string, serviceTime?: MealServiceTime): DbPurchaseOrder[] {
     const plan = this.calculateProductionNeeds(date, serviceTime);
-    const deficitsBySupplier = new Map<string, { ingredientId: string; quantity: number; unitCost: number }[]>();
+    const grouped = new Map<
+      string,
+      {
+        supplierId: string;
+        purchasePhase: 'J-2_NON_PERISHABLE' | 'J-1_FRESH';
+        items: { ingredientId: string; quantity: number; unitCost: number }[];
+      }
+    >();
 
     for (const req of plan.ingredientRequirements) {
       if (req.deficit > 0) {
-        const list = deficitsBySupplier.get(req.supplierId) || [];
-        list.push({
+        const key = `${req.supplierId}::${req.purchasePhase}`;
+        const bucket = grouped.get(key) || {
+          supplierId: req.supplierId,
+          purchasePhase: req.purchasePhase,
+          items: [],
+        };
+        bucket.items.push({
           ingredientId: req.ingredientId,
           quantity: req.deficit,
           unitCost: req.unitCost,
         });
-        deficitsBySupplier.set(req.supplierId, list);
+        grouped.set(key, bucket);
       }
     }
 
     const createdPOs: DbPurchaseOrder[] = [];
 
-    for (const [supplierId, items] of deficitsBySupplier.entries()) {
-      const totalCost = items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
+    for (const bucket of grouped.values()) {
+      const totalCost = bucket.items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
       const poNumber = `PO-${date.replace(/-/g, '')}-${String(this.purchaseOrders.length + 1).padStart(3, '0')}`;
+      const leadOffset = bucket.purchasePhase === 'J-2_NON_PERISHABLE' ? -2 : -1;
+      const expectedDeliveryDate = addDaysIso(date, leadOffset);
+      const phaseLabel =
+        bucket.purchasePhase === 'J-2_NON_PERISHABLE'
+          ? 'J-2 Matières non périssables'
+          : 'J-1 Matières fraîches / périssables';
 
       const po: DbPurchaseOrder = {
-        id: `po-${Date.now()}-${supplierId}`,
+        id: `po-${Date.now()}-${bucket.supplierId}-${bucket.purchasePhase === 'J-2_NON_PERISHABLE' ? 'j2' : 'j1'}`,
         poNumber,
-        supplierId,
+        supplierId: bucket.supplierId,
         orderDate: new Date().toISOString().split('T')[0],
+        expectedDeliveryDate,
+        purchasePhase: bucket.purchasePhase,
         status: 'SENT',
         totalCost: Math.round(totalCost),
-        items,
-        notes: `Commande automatique de réapprovisionnement pour la production du ${date}`,
+        items: bucket.items,
+        notes: `${phaseLabel} — production du ${date} (livraison prévue ${expectedDeliveryDate})`,
       };
 
       this.purchaseOrders.push(po);
       createdPOs.push(po);
     }
 
+    if (createdPOs.length > 0) this.persist();
     return createdPOs;
+  }
+
+  public getProcurementSchedule(date: string): {
+    productionDate: string;
+    jMinus2Date: string;
+    jMinus1Date: string;
+    jMinus2NonPerishable: IngredientRequirement[];
+    jMinus1Fresh: IngredientRequirement[];
+  } {
+    const plan = this.calculateProductionNeeds(date);
+    return {
+      productionDate: date,
+      jMinus2Date: addDaysIso(date, -2),
+      jMinus1Date: addDaysIso(date, -1),
+      jMinus2NonPerishable: plan.ingredientRequirements.filter(
+        (r) => r.purchasePhase === 'J-2_NON_PERISHABLE'
+      ),
+      jMinus1Fresh: plan.ingredientRequirements.filter((r) => r.purchasePhase === 'J-1_FRESH'),
+    };
   }
 
   public getPurchaseOrders(): DbPurchaseOrder[] {
@@ -4962,11 +5064,13 @@ export class JanitouStore {
     };
   }
 
-  public createDatabaseBackup(): { timestamp: string; version: string; data: Record<string, unknown> } {
-    return {
-      timestamp: new Date().toISOString(),
-      version: '1.0.0-phase1',
-      data: {
+  public createDatabaseBackup(): {
+    timestamp: string;
+    version: string;
+    integrity: { algorithm: 'sha256'; sha256: string };
+    data: Record<string, unknown>;
+  } {
+    const data: Record<string, unknown> = {
         suppliers: this.suppliers,
         ingredients: this.ingredients,
         recipes: this.recipes,
@@ -4996,14 +5100,31 @@ export class JanitouStore {
         payments: this.payments,
         ledgerEntries: this.ledgerEntries,
         approvals: this.approvals,
+        staffShifts: this.staffShifts,
+        staffAttendance: this.staffAttendance,
         auditLogs: this.auditLogs,
         staffUsers: this.staffUsers,
         notifications: this.notifications,
         outboundMessages: this.outboundMessages,
         advancedRules: this.advancedRules,
         settings: this.settings,
-      },
     };
+    const sha256 = createHash('sha256').update(JSON.stringify(data)).digest('hex');
+    return {
+      timestamp: new Date().toISOString(),
+      version: '1.0.0-phase1',
+      integrity: { algorithm: 'sha256', sha256 },
+      data,
+    };
+  }
+
+  public recordBackupAlert(type: 'BACKUP_FAILED' | 'BACKUP_CORRUPTED' | 'RESTORE_FAILED', data: Record<string, string | number>): void {
+    this.notify('STAFF', type, data, undefined, {
+      severity: 'CRITICAL',
+      targetRoles: ['ADMIN'],
+      suggestedAction: 'Vérifier les sauvegardes et l’intégrité du stockage.',
+    });
+    this.recordAuditEntry({ id: 'system', name: 'Système' }, type, 'BACKUP', 'main', undefined, data);
   }
 
   private collectionCounts(): Record<string, number> {
@@ -5024,6 +5145,8 @@ export class JanitouStore {
       payments: this.payments.length,
       ledgerEntries: this.ledgerEntries.length,
       approvals: this.approvals.length,
+      staffShifts: this.staffShifts.length,
+      staffAttendance: this.staffAttendance.length,
       auditLogs: this.auditLogs.length,
       staffUsers: this.staffUsers.length,
       notifications: this.notifications.length,
@@ -5077,6 +5200,19 @@ export class JanitouStore {
     actor?: { id: string; name: string }
   ): Promise<boolean> {
     if (!isPlainObject(backup) || !isPlainObject(backup.data)) return false;
+    if (backup.integrity !== undefined) {
+      if (
+        !isPlainObject(backup.integrity) ||
+        backup.integrity.algorithm !== 'sha256' ||
+        typeof backup.integrity.sha256 !== 'string'
+      ) {
+        return false;
+      }
+      const computed = createHash('sha256').update(JSON.stringify(backup.data)).digest('hex');
+      if (computed !== backup.integrity.sha256) {
+        return false;
+      }
+    }
     const data = backup.data;
     for (const key of RESTORABLE_COLLECTIONS) {
       if (data[key] !== undefined && !Array.isArray(data[key])) return false;
@@ -5118,6 +5254,8 @@ export class JanitouStore {
     this.payments = restoreList('payments', this.payments);
     this.ledgerEntries = restoreList('ledgerEntries', this.ledgerEntries);
     this.approvals = restoreList('approvals', this.approvals);
+    this.staffShifts = restoreList('staffShifts', this.staffShifts);
+    this.staffAttendance = restoreList('staffAttendance', this.staffAttendance);
     this.auditLogs = restoreList('auditLogs', this.auditLogs);
     this.staffUsers = restoreList('staffUsers', this.staffUsers);
     this.notifications = restoreList('notifications', this.notifications);
@@ -6514,6 +6652,8 @@ export class JanitouStore {
     this.emergencyIncidents = [];
     this.ledgerEntries = [];
     this.approvals = [];
+    this.staffShifts = [];
+    this.staffAttendance = [];
     this.recordAuditEntry(actor, 'PURGE_DEMO_DATA', 'DATABASE', 'main', undefined, {
       kept: ['staffUsers', 'recipes', 'ingredients', 'workshops', 'vehicles', 'settings'],
     });
@@ -6789,6 +6929,342 @@ export class JanitouStore {
     this.recordAuditEntry(actor, `APPROVAL_${decision}`, 'APPROVAL', request.id, before, request);
     this.persist();
     return request;
+  }
+
+  // ========================================================
+  // Phase 3 — RH / Atelier (Plannings & Présences)
+  // ========================================================
+  public listStaffShifts(date?: string, staffId?: string): DbStaffShift[] {
+    return this.staffShifts
+      .filter((s) => (!date || s.date === date) && (!staffId || s.staffId === staffId))
+      .sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`));
+  }
+
+  public createStaffShift(
+    input: {
+      staffId: string;
+      date: string;
+      station: DbStaffShift['station'];
+      startTime: string;
+      endTime: string;
+      notes?: string;
+    },
+    actor?: { id: string; name: string }
+  ): DbStaffShift {
+    const user = this.getStaffUserById(input.staffId);
+    if (!user) throw new Error('STAFF_NOT_FOUND');
+    const shift: DbStaffShift = {
+      id: `shift-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      staffId: user.id,
+      staffName: user.fullName,
+      date: input.date,
+      station: input.station,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      status: 'SCHEDULED',
+      notes: input.notes?.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    this.staffShifts.push(shift);
+    this.recordAuditEntry(actor, 'CREATE_STAFF_SHIFT', 'HR_SHIFT', shift.id, undefined, shift);
+    this.persist();
+    return shift;
+  }
+
+  public updateStaffShift(
+    shiftId: string,
+    patch: { status?: DbStaffShift['status']; station?: DbStaffShift['station']; startTime?: string; endTime?: string; notes?: string },
+    actor?: { id: string; name: string }
+  ): DbStaffShift | undefined {
+    const shift = this.staffShifts.find((s) => s.id === shiftId);
+    if (!shift) return undefined;
+    const before = this.cloneSnapshot(shift);
+    if (patch.status) shift.status = patch.status;
+    if (patch.station) shift.station = patch.station;
+    if (patch.startTime) shift.startTime = patch.startTime;
+    if (patch.endTime) shift.endTime = patch.endTime;
+    if (patch.notes !== undefined) shift.notes = patch.notes.trim();
+    this.recordAuditEntry(actor, 'UPDATE_STAFF_SHIFT', 'HR_SHIFT', shift.id, before, shift);
+    this.persist();
+    return shift;
+  }
+
+  public listStaffAttendance(date?: string, staffId?: string): DbStaffAttendance[] {
+    return this.staffAttendance
+      .filter((a) => (!date || a.date === date) && (!staffId || a.staffId === staffId))
+      .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
+  }
+
+  public recordStaffAttendance(
+    input: {
+      staffId: string;
+      date: string;
+      status: DbStaffAttendance['status'];
+      checkInAt?: string;
+      checkOutAt?: string;
+      hoursWorked?: number;
+      notes?: string;
+    },
+    actor?: { id: string; name: string }
+  ): DbStaffAttendance {
+    const user = this.getStaffUserById(input.staffId);
+    if (!user) throw new Error('STAFF_NOT_FOUND');
+    const existing = this.staffAttendance.find((a) => a.staffId === user.id && a.date === input.date);
+    const record: DbStaffAttendance = existing || {
+      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      staffId: user.id,
+      staffName: user.fullName,
+      date: input.date,
+      status: input.status,
+      recordedAt: new Date().toISOString(),
+    };
+    const before = existing ? this.cloneSnapshot(existing) : undefined;
+    record.status = input.status;
+    if (input.checkInAt !== undefined) record.checkInAt = input.checkInAt;
+    if (input.checkOutAt !== undefined) record.checkOutAt = input.checkOutAt;
+    if (input.hoursWorked !== undefined) record.hoursWorked = input.hoursWorked;
+    if (input.notes !== undefined) record.notes = input.notes.trim();
+    record.recordedAt = new Date().toISOString();
+    if (!existing) this.staffAttendance.push(record);
+    this.recordAuditEntry(actor, 'RECORD_ATTENDANCE', 'HR_ATTENDANCE', record.id, before, record);
+    this.persist();
+    return record;
+  }
+
+  public getHrSummary(date: string): {
+    date: string;
+    totalStaff: number;
+    scheduledShifts: number;
+    presentCount: number;
+    lateCount: number;
+    absentCount: number;
+    leaveCount: number;
+    shiftsByStation: Record<string, number>;
+  } {
+    const shifts = this.listStaffShifts(date);
+    const attendance = this.listStaffAttendance(date);
+    const shiftsByStation: Record<string, number> = {};
+    for (const s of shifts) {
+      shiftsByStation[s.station] = (shiftsByStation[s.station] || 0) + 1;
+    }
+    return {
+      date,
+      totalStaff: this.staffUsers.filter((u) => u.isActive).length,
+      scheduledShifts: shifts.length,
+      presentCount: attendance.filter((a) => a.status === 'PRESENT').length,
+      lateCount: attendance.filter((a) => a.status === 'LATE').length,
+      absentCount: attendance.filter((a) => a.status === 'ABSENT').length,
+      leaveCount: attendance.filter((a) => a.status === 'LEAVE').length,
+      shiftsByStation,
+    };
+  }
+
+  // ========================================================
+  // DOC-26 & Phase 3 — Imports, Exports & Intégrations Tiers
+  // ========================================================
+  public importCustomersBatch(
+    rows: Array<{
+      contactName?: string;
+      companyName?: string;
+      phone?: string;
+      email?: string;
+      deliveryAddress?: string;
+      wilaya?: string;
+      commune?: string;
+      subscriptionType?: 'INDIVIDUAL' | 'CORPORATE' | 'SUBSIDIARY';
+    }>,
+    actor?: { id: string; name: string }
+  ): { imported: number; skipped: number; errors: { index: number; reason: string }[]; customers: DbCustomer[] } {
+    const created: DbCustomer[] = [];
+    const errors: { index: number; reason: string }[] = [];
+    rows.forEach((row, index) => {
+      const contactName = (row.contactName || '').trim();
+      const phone = (row.phone || '').trim();
+      const deliveryAddress = (row.deliveryAddress || '').trim();
+      if (contactName.length < 2 || normalizePhone(phone).length < 9 || deliveryAddress.length < 5) {
+        errors.push({ index, reason: 'contactName, phone (>=9 chiffres) et deliveryAddress requis' });
+        return;
+      }
+      if (this.getCustomerByPhone(phone)) {
+        errors.push({ index, reason: `Téléphone déjà existant: ${phone}` });
+        return;
+      }
+      const customer = this.createCustomer({
+        contactName,
+        companyName: row.companyName?.trim(),
+        phone,
+        email: row.email?.trim() || '',
+        deliveryAddress,
+        wilaya: row.wilaya?.trim() || 'Alger',
+        commune: row.commune?.trim() || 'Centre',
+        dietaryPreferences: ['Standard'],
+        subscriptionType: row.subscriptionType || (row.companyName ? 'CORPORATE' : 'INDIVIDUAL'),
+      });
+      created.push(customer);
+    });
+    if (created.length > 0) {
+      this.recordAuditEntry(actor, 'IMPORT_CUSTOMERS', 'CUSTOMER', 'batch', undefined, {
+        imported: created.length,
+        errors: errors.length,
+      });
+    }
+    return { imported: created.length, skipped: errors.length, errors, customers: created };
+  }
+
+  public importIngredientsBatch(
+    rows: Array<{
+      name?: string;
+      unit?: UnitOfMeasure;
+      currentStock?: number;
+      minimumThreshold?: number;
+      unitCost?: number;
+      supplierId?: string;
+      storageType?: IngredientStorageType;
+    }>,
+    actor?: { id: string; name: string }
+  ): { imported: number; updated: number; errors: { index: number; reason: string }[] } {
+    let imported = 0;
+    let updated = 0;
+    const errors: { index: number; reason: string }[] = [];
+    const validUnits = new Set<string>(Object.values(UnitOfMeasure));
+
+    rows.forEach((row, index) => {
+      const name = (row.name || '').trim();
+      if (name.length < 2 || !row.unit || !validUnits.has(row.unit) || typeof row.unitCost !== 'number' || row.unitCost < 0) {
+        errors.push({ index, reason: 'name, unit valide et unitCost >= 0 requis' });
+        return;
+      }
+      const existing = this.ingredients.find((i) => i.name.toLowerCase() === name.toLowerCase());
+      if (existing) {
+        if (typeof row.currentStock === 'number' && row.currentStock >= 0) existing.currentStock = row.currentStock;
+        if (typeof row.minimumThreshold === 'number' && row.minimumThreshold >= 0) existing.minimumThreshold = row.minimumThreshold;
+        existing.unitCost = row.unitCost;
+        if (row.storageType) existing.storageType = row.storageType;
+        updated++;
+      } else {
+        this.ingredients.push({
+          id: `ing-${Date.now()}-${index}`,
+          name,
+          unit: row.unit,
+          currentStock: typeof row.currentStock === 'number' && row.currentStock >= 0 ? row.currentStock : 0,
+          minimumThreshold: typeof row.minimumThreshold === 'number' && row.minimumThreshold >= 0 ? row.minimumThreshold : 5,
+          unitCost: row.unitCost,
+          supplierId: row.supplierId || this.suppliers[0]?.id || 'sup-1',
+          storageType: row.storageType || 'NON_PERISHABLE',
+        });
+        imported++;
+      }
+    });
+    if (imported > 0 || updated > 0) {
+      this.recordAuditEntry(actor, 'IMPORT_INGREDIENTS', 'INGREDIENT', 'batch', undefined, {
+        imported,
+        updated,
+        errors: errors.length,
+      });
+      this.persist();
+    }
+    return { imported, updated, errors };
+  }
+
+  public updateOutboundMessageStatus(
+    messageId: string,
+    status: 'DELIVERED' | 'READ' | 'FAILED',
+    detail?: string
+  ): DbOutboundMessage | undefined {
+    const msg = this.outboundMessages.find((m) => m.id === messageId);
+    if (!msg) return undefined;
+    msg.status = status === 'FAILED' ? 'FAILED' : 'SENT';
+    if (status === 'FAILED' && detail) msg.lastError = detail.slice(0, 200);
+    if (status !== 'FAILED' && !msg.sentAt) msg.sentAt = new Date().toISOString();
+    this.persist();
+    return msg;
+  }
+
+  public exportCustomReportExcelXml(query: CustomReportQuery): string {
+    const report = this.buildCustomReport(query);
+    const escXml = (v: unknown) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const headerRow = ['Date', 'Commande', 'Client', 'Portions', 'CA (DZD)', 'Coût Matière (DZD)', 'Marge (DZD)', 'Statut']
+      .map((h) => `<Cell><Data ss:Type="String">${escXml(h)}</Data></Cell>`)
+      .join('');
+    const dataRows = report.records
+      .map(
+        (r) =>
+          `<Row>` +
+          `<Cell><Data ss:Type="String">${escXml(r.date)}</Data></Cell>` +
+          `<Cell><Data ss:Type="String">${escXml(r.orderId)}</Data></Cell>` +
+          `<Cell><Data ss:Type="String">${escXml(r.customerName)}</Data></Cell>` +
+          `<Cell><Data ss:Type="Number">${r.portions}</Data></Cell>` +
+          `<Cell><Data ss:Type="Number">${r.revenue}</Data></Cell>` +
+          `<Cell><Data ss:Type="Number">${r.foodCost}</Data></Cell>` +
+          `<Cell><Data ss:Type="Number">${r.margin}</Data></Cell>` +
+          `<Cell><Data ss:Type="String">${escXml(r.status)}</Data></Cell>` +
+          `</Row>`
+      )
+      .join('\n');
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Worksheet ss:Name="Rapport">
+  <Table>
+   <Row>${headerRow}</Row>
+   ${dataRows}
+  </Table>
+ </Worksheet>
+</Workbook>`;
+  }
+
+  public renderPrintableInvoiceHtml(invoiceId: string): string | undefined {
+    const inv = this.invoices.find((i) => i.id === invoiceId);
+    if (!inv) return undefined;
+    const customer = this.getCustomerById(inv.customerId);
+    const esc = (v: unknown) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    return `<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Facture ${esc(inv.invoiceNumber)}</title>
+<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:24px auto;padding:24px;color:#1f2937}
+.head{display:flex;justify-content:space-between;border-bottom:2px solid #8c6420;padding-bottom:12px;margin-bottom:20px}
+table{width:100%;border-collapse:collapse;margin-top:16px}td,th{border:1px solid #e5e7eb;padding:8px;text-align:left}
+@media print{button{display:none}}</style></head><body>
+<div class="head"><div><h1>JANITOU FOOD</h1><p>Facture N° <strong>${esc(inv.invoiceNumber)}</strong></p></div>
+<div><p>Date: ${esc(inv.issueDate)}</p><p>Statut: <strong>${esc(inv.status)}</strong></p></div></div>
+<p><strong>Client :</strong> ${esc(customer?.companyName || customer?.contactName || inv.customerId)} — ${esc(customer?.phone || '')}</p>
+<table><tr><th>Sous-total</th><th>Remise</th><th>Total TTC</th><th>Payé</th><th>Reste dû</th></tr>
+<tr><td>${esc(inv.subtotal ?? inv.totalAmount)} DZD</td><td>${esc(inv.discountAmount ?? 0)} DZD</td>
+<td><strong>${esc(inv.totalAmount)} DZD</strong></td><td>${esc(inv.paidAmount)} DZD</td>
+<td><strong>${Math.max(0, inv.totalAmount - inv.paidAmount)} DZD</strong></td></tr></table>
+<p style="margin-top:20px"><button onclick="window.print()">Imprimer / Enregistrer en PDF</button></p></body></html>`;
+  }
+
+  public exportAccountingErpSnapshot(): {
+    exportedAt: string;
+    invoices: DbInvoice[];
+    payments: DbPayment[];
+    customerBalances: Array<{ id: string; name: string; balance: number; discountPercent: number }>;
+    ledgerIntegrity: LedgerVerificationResult;
+    ledgerEntries: ImmutableLedgerEntry[];
+  } {
+    return {
+      exportedAt: new Date().toISOString(),
+      invoices: this.invoices,
+      payments: this.payments,
+      customerBalances: this.customers.map((c) => ({
+        id: c.id,
+        name: c.companyName || c.contactName,
+        balance: c.accountBalance,
+        discountPercent: c.discountPercent || 0,
+      })),
+      ledgerIntegrity: this.verifyLedgerIntegrity(),
+      ledgerEntries: this.ledgerEntries,
+    };
   }
 }
 

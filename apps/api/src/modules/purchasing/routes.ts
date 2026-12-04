@@ -6,11 +6,19 @@ export async function handlePurchasingRoutes(
   req: IncomingMessage,
   res: ServerResponse,
   pathname: string,
-  method: string
+  method: string,
+  searchParams?: URLSearchParams
 ): Promise<boolean> {
   // Suppliers
   if (pathname === '/api/v1/purchasing/suppliers' && method === 'GET') {
     sendJson(res, 200, { suppliers: janitouStore.getSuppliers() });
+    return true;
+  }
+
+  // Two-phase procurement schedule (J-2 non-perishable vs J-1 fresh, DOC-09 §7)
+  if (pathname === '/api/v1/purchasing/schedule' && method === 'GET') {
+    const date = searchParams?.get('date') || new Date().toLocaleDateString('en-CA');
+    sendJson(res, 200, janitouStore.getProcurementSchedule(date));
     return true;
   }
 

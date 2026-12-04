@@ -3,6 +3,14 @@ import { readJsonBody, sendJson, sendError, checkRoleAccess } from '../common/ht
 import { janitouStore } from '../../services/store.js';
 import { authenticatedStaff, reauthenticate } from '../auth/session.js';
 import { openApiSpec, renderSwaggerHtml } from './openapi.js';
+import {
+  decryptBackupPayload,
+  encryptBackupPayload,
+  isEncryptedBackupEnvelope,
+  listBackupFiles,
+  verifyBackupChecksum,
+  type BackupPayload,
+} from '../../services/backup.js';
 
 export async function handleSystemRoutes(
   req: IncomingMessage,
@@ -187,7 +195,19 @@ export async function handleSystemRoutes(
     return true;
   }
 
-  // System Backup — ADMIN + password re-authentication, fully audited.
+  // List stored backup files with date, size and SHA-256 integrity status (DOC-25 §7 & §8)
+  if (pathname === '/api/v1/system/backups' && method === 'GET') {
+    const staff = authenticatedStaff(req);
+    if (!staff || !checkRoleAccess(req, ['ADMIN'])) {
+      sendError(res, 403, 'Forbidden', 'Opération réservée aux administrateurs.');
+      return true;
+    }
+    const backups = await listBackupFiles();
+    sendJson(res, 200, { backups });
+    return true;
+  }
+
+  // System Backup — ADMIN + password re-authentication, optional AES-256-GCM encryption, fully audited.
   if (pathname === '/api/v1/system/backup' && method === 'GET') {
     const staff = authenticatedStaff(req);
     if (!staff || !checkRoleAccess(req, ['ADMIN'])) {
@@ -199,24 +219,33 @@ export async function handleSystemRoutes(
       return true;
     }
     const backup = janitouStore.createDatabaseBackup();
+    const encryptionKey = process.env.BACKUP_ENCRYPTION_KEY || '';
+    const useEncryption =
+      Boolean(encryptionKey) && searchParams.get('plain') !== '1';
+    const exportPayload = useEncryption ? encryptBackupPayload(backup, encryptionKey) : backup;
     janitouStore.recordAuditEntry(
       { id: staff.id, name: staff.fullName },
       'EXPORT_BACKUP',
       'DATABASE',
       'main',
       undefined,
-      { timestamp: backup.timestamp, collections: Object.keys(backup.data) }
+      {
+        timestamp: backup.timestamp,
+        encrypted: useEncryption,
+        sha256: backup.integrity.sha256,
+        collections: Object.keys(backup.data),
+      }
     );
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'Content-Disposition': `attachment; filename="janitou-backup-${new Date().toLocaleDateString('en-CA')}.json"`,
     });
-    res.end(JSON.stringify(backup, null, 2));
+    res.end(JSON.stringify(exportPayload, null, 2));
     return true;
   }
 
-  // System Restore — ADMIN + password re-authentication, validated, audited.
+  // System Restore — ADMIN + password re-authentication, supports AES-256-GCM encrypted & SHA-256 verified payloads.
   if (pathname === '/api/v1/system/restore' && method === 'POST') {
     const staff = authenticatedStaff(req);
     if (!staff || !checkRoleAccess(req, ['ADMIN'])) {
@@ -234,7 +263,48 @@ export async function handleSystemRoutes(
       sendError(res, 400, 'Restore Error', 'Corps JSON invalide.');
       return true;
     }
-    const ok = await janitouStore.restoreDatabaseFromBackup(body, {
+    let candidate: unknown = body;
+    if (isEncryptedBackupEnvelope(body)) {
+      const encryptionKey = process.env.BACKUP_ENCRYPTION_KEY || '';
+      if (!encryptionKey) {
+        sendError(
+          res,
+          400,
+          'Restore Error',
+          'Clé BACKUP_ENCRYPTION_KEY requise pour déchiffrer cette sauvegarde.'
+        );
+        return true;
+      }
+      try {
+        candidate = decryptBackupPayload(body, encryptionKey);
+      } catch {
+        janitouStore.recordBackupAlert('RESTORE_FAILED', {
+          reason: 'DECRYPTION_OR_INTEGRITY_FAILED',
+          actorId: staff.id,
+        });
+        sendError(
+          res,
+          400,
+          'Restore Error',
+          'Échec du déchiffrement ou empreinte SHA-256 invalide.'
+        );
+        return true;
+      }
+    } else if (
+      candidate &&
+      typeof candidate === 'object' &&
+      'data' in candidate &&
+      !verifyBackupChecksum(candidate as BackupPayload)
+    ) {
+      janitouStore.recordBackupAlert('RESTORE_FAILED', {
+        reason: 'CHECKSUM_MISMATCH',
+        actorId: staff.id,
+      });
+      sendError(res, 400, 'Restore Error', 'Sauvegarde corrompue : empreinte SHA-256 invalide.');
+      return true;
+    }
+
+    const ok = await janitouStore.restoreDatabaseFromBackup(candidate, {
       id: staff.id,
       name: staff.fullName,
     });

@@ -112,6 +112,10 @@ export async function handleSimpleRoutes(
     sendError(res, 403, 'Forbidden', 'Réservé aux administrateurs.');
     return true;
   }
+  if (staff.role === 'READ_ONLY' && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    sendError(res, 403, 'Forbidden', 'Compte en lecture seule (DOC-22).');
+    return true;
+  }
 
   // ------------------------------------------------------------
   // Dépôt d'image (photo de plat)
@@ -961,6 +965,7 @@ export async function handleSimpleRoutes(
     'FINANCE_MANAGER',
     'QUALITY_MANAGER',
     'CUSTOMER_SUPPORT',
+    'READ_ONLY',
   ] as const;
 
   const staffUserView = (user: {

@@ -18,12 +18,15 @@ import { handleClientRoutes } from './modules/client/routes.js';
 import { handleAuthRoutes } from './modules/auth/routes.js';
 import { handlePartnerRoutes } from './modules/partners/routes.js';
 import { handleTaskRoutes } from './modules/tasks/routes.js';
+import { handleHrRoutes } from './modules/hr/routes.js';
+import { handleIntegrationRoutes } from './modules/integrations/routes.js';
 import { authenticatedStaff } from './modules/auth/session.js';
 
 const PUBLIC_API_PREFIXES = [
   '/api/v1/auth',
   '/api/v1/client',
   '/api/v1/simple',
+  '/api/v1/webhooks',
   '/api/v1/openapi.json',
   '/api/v1/meal-plans/calendar.ics',
 ];
@@ -272,11 +275,13 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse): 
     if (await handleMenuRoutes(req, res, pathname, method, searchParams)) return;
     if (await handleOrderRoutes(req, res, pathname, method, searchParams)) return;
     if (await handleProductionRoutes(req, res, pathname, method, searchParams)) return;
-    if (await handlePurchasingRoutes(req, res, pathname, method)) return;
+    if (await handlePurchasingRoutes(req, res, pathname, method, searchParams)) return;
     if (await handleDeliveryRoutes(req, res, pathname, method, searchParams)) return;
     if (await handleAnalyticsRoutes(req, res, pathname, method, searchParams)) return;
     if (await handlePartnerRoutes(req, res, pathname, method, searchParams)) return;
     if (await handleTaskRoutes(req, res, pathname, method, searchParams)) return;
+    if (await handleHrRoutes(req, res, pathname, method, searchParams)) return;
+    if (await handleIntegrationRoutes(req, res, pathname, method)) return;
 
     // ----------------------------------------------------
     // Default 404 Not Found

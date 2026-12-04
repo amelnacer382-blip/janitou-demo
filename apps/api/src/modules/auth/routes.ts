@@ -56,6 +56,7 @@ const SELF_SIGNUP_ROLES = [
   'FINANCE_MANAGER',
   'QUALITY_MANAGER',
   'CUSTOMER_SUPPORT',
+  'READ_ONLY',
 ] as const;
 
 export async function handleAuthRoutes(

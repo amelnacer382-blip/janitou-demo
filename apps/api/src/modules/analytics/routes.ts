@@ -56,6 +56,19 @@ export async function handleAnalyticsRoutes(
     return true;
   }
 
+  // Printable PDF-ready HTML invoice (DOC-26 §6)
+  const printableInvoiceMatch = pathname.match(/^\/api\/v1\/accounting\/invoices\/([^/]+)\/printable$/);
+  if (printableInvoiceMatch && method === 'GET') {
+    const html = janitouStore.renderPrintableInvoiceHtml(printableInvoiceMatch[1]);
+    if (!html) {
+      sendError(res, 404, 'Not Found', `Facture '${printableInvoiceMatch[1]}' introuvable.`);
+      return true;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(html);
+    return true;
+  }
+
   // Payments
   if (pathname === '/api/v1/accounting/payments') {
     if (method === 'GET') {
@@ -220,6 +233,18 @@ export async function handleAnalyticsRoutes(
       'Content-Disposition': 'attachment; filename="custom-report.csv"',
     });
     res.end(csvContent);
+    return true;
+  }
+
+  // DOC-26 §6: Excel SpreadsheetML export (.xls)
+  if (pathname === '/api/v1/reports/custom-builder/excel' && method === 'POST') {
+    const query = await readJsonBody<CustomReportQuery>(req);
+    const xml = janitouStore.exportCustomReportExcelXml(query);
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.ms-excel; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="custom-report.xls"',
+    });
+    res.end(xml);
     return true;
   }
 

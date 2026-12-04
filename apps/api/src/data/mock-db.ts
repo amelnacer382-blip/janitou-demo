@@ -16,6 +16,8 @@ export interface DbSupplier {
   paymentTerms: string;
 }
 
+export type IngredientStorageType = 'PERISHABLE_FRESH' | 'NON_PERISHABLE';
+
 export interface DbIngredient {
   id: string;
   name: string;
@@ -24,6 +26,7 @@ export interface DbIngredient {
   minimumThreshold: number;
   unitCost: number; // in DZD / local currency
   supplierId: string;
+  storageType?: IngredientStorageType;
 }
 
 export interface DbRecipeIngredient {
@@ -111,7 +114,8 @@ export type StaffRole =
   | 'DELIVERY_DRIVER'
   | 'FINANCE_MANAGER'
   | 'QUALITY_MANAGER'
-  | 'CUSTOMER_SUPPORT';
+  | 'CUSTOMER_SUPPORT'
+  | 'READ_ONLY';
 
 export interface DbStaffUser {
   id: string;
@@ -261,6 +265,8 @@ export interface DbPurchaseOrder {
   poNumber: string;
   supplierId: string;
   orderDate: string;
+  expectedDeliveryDate?: string;
+  purchasePhase?: 'J-2_NON_PERISHABLE' | 'J-1_FRESH';
   status: 'DRAFT' | 'SENT' | 'CONFIRMED' | 'RECEIVED' | 'CANCELLED';
   totalCost: number;
   items: DbPurchaseOrderItem[];
@@ -504,6 +510,32 @@ export interface DbPasswordResetToken {
   usedAt?: string;
 }
 
+export interface DbStaffShift {
+  id: string;
+  staffId: string;
+  staffName: string;
+  date: string;
+  station: WorkshopStation | 'ADMINISTRATION' | 'LIVRAISON';
+  startTime: string;
+  endTime: string;
+  status: 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'ABSENT';
+  notes?: string;
+  createdAt: string;
+}
+
+export interface DbStaffAttendance {
+  id: string;
+  staffId: string;
+  staffName: string;
+  date: string;
+  status: 'PRESENT' | 'LATE' | 'ABSENT' | 'LEAVE';
+  checkInAt?: string;
+  checkOutAt?: string;
+  hoursWorked?: number;
+  notes?: string;
+  recordedAt: string;
+}
+
 export interface DbApprovalRequest {
   id: string;
   entityType: 'INVOICE_DISCOUNT' | 'PURCHASE_ORDER' | 'SHORTAGE_OVERRIDE' | 'CONTRACT_EXCEPTION' | 'CREDIT_LIMIT';
@@ -567,18 +599,18 @@ export const initialSuppliers: DbSupplier[] = [
 ];
 
 export const initialIngredients: DbIngredient[] = [
-  { id: 'ing-1', name: 'Filet de Poulet Frais', unit: UnitOfMeasure.KILOGRAM, currentStock: 35.5, minimumThreshold: 20.0, unitCost: 850, supplierId: 'sup-2' },
-  { id: 'ing-2', name: 'Riz Basmati Extra', unit: UnitOfMeasure.KILOGRAM, currentStock: 60.0, minimumThreshold: 25.0, unitCost: 320, supplierId: 'sup-3' },
-  { id: 'ing-3', name: 'Huile d’Olive Vierge', unit: UnitOfMeasure.LITER, currentStock: 18.0, minimumThreshold: 10.0, unitCost: 1100, supplierId: 'sup-3' },
-  { id: 'ing-4', name: 'Carottes Maraîchères', unit: UnitOfMeasure.KILOGRAM, currentStock: 22.0, minimumThreshold: 15.0, unitCost: 90, supplierId: 'sup-1' },
-  { id: 'ing-5', name: 'Courgettes Fraîches', unit: UnitOfMeasure.KILOGRAM, currentStock: 14.0, minimumThreshold: 12.0, unitCost: 140, supplierId: 'sup-1' },
-  { id: 'ing-6', name: 'Pommes de Terre Spéciales Four', unit: UnitOfMeasure.KILOGRAM, currentStock: 45.0, minimumThreshold: 30.0, unitCost: 85, supplierId: 'sup-1' },
-  { id: 'ing-7', name: 'Tomates Rondes', unit: UnitOfMeasure.KILOGRAM, currentStock: 28.0, minimumThreshold: 15.0, unitCost: 110, supplierId: 'sup-1' },
-  { id: 'ing-8', name: 'Oignons Jaunes', unit: UnitOfMeasure.KILOGRAM, currentStock: 30.0, minimumThreshold: 20.0, unitCost: 70, supplierId: 'sup-1' },
-  { id: 'ing-9', name: 'Semoule Moyenne de Blé Dur', unit: UnitOfMeasure.KILOGRAM, currentStock: 40.0, minimumThreshold: 25.0, unitCost: 160, supplierId: 'sup-3' },
-  { id: 'ing-10', name: 'Chocolat Noir Pâtissier 64%', unit: UnitOfMeasure.KILOGRAM, currentStock: 8.5, minimumThreshold: 5.0, unitCost: 1450, supplierId: 'sup-3' },
-  { id: 'ing-11', name: 'Oeufs Frais Fermiers', unit: UnitOfMeasure.PIECE, currentStock: 180, minimumThreshold: 90, unitCost: 22, supplierId: 'sup-2' },
-  { id: 'ing-12', name: 'Barquettes Kraft Écologiques 750ml', unit: UnitOfMeasure.PIECE, currentStock: 450, minimumThreshold: 200, unitCost: 35, supplierId: 'sup-4' },
+  { id: 'ing-1', name: 'Filet de Poulet Frais', unit: UnitOfMeasure.KILOGRAM, currentStock: 35.5, minimumThreshold: 20.0, unitCost: 850, supplierId: 'sup-2', storageType: 'PERISHABLE_FRESH' },
+  { id: 'ing-2', name: 'Riz Basmati Extra', unit: UnitOfMeasure.KILOGRAM, currentStock: 60.0, minimumThreshold: 25.0, unitCost: 320, supplierId: 'sup-3', storageType: 'NON_PERISHABLE' },
+  { id: 'ing-3', name: 'Huile d’Olive Vierge', unit: UnitOfMeasure.LITER, currentStock: 18.0, minimumThreshold: 10.0, unitCost: 1100, supplierId: 'sup-3', storageType: 'NON_PERISHABLE' },
+  { id: 'ing-4', name: 'Carottes Maraîchères', unit: UnitOfMeasure.KILOGRAM, currentStock: 22.0, minimumThreshold: 15.0, unitCost: 90, supplierId: 'sup-1', storageType: 'PERISHABLE_FRESH' },
+  { id: 'ing-5', name: 'Courgettes Fraîches', unit: UnitOfMeasure.KILOGRAM, currentStock: 14.0, minimumThreshold: 12.0, unitCost: 140, supplierId: 'sup-1', storageType: 'PERISHABLE_FRESH' },
+  { id: 'ing-6', name: 'Pommes de Terre Spéciales Four', unit: UnitOfMeasure.KILOGRAM, currentStock: 45.0, minimumThreshold: 30.0, unitCost: 85, supplierId: 'sup-1', storageType: 'PERISHABLE_FRESH' },
+  { id: 'ing-7', name: 'Tomates Rondes', unit: UnitOfMeasure.KILOGRAM, currentStock: 28.0, minimumThreshold: 15.0, unitCost: 110, supplierId: 'sup-1', storageType: 'PERISHABLE_FRESH' },
+  { id: 'ing-8', name: 'Oignons Jaunes', unit: UnitOfMeasure.KILOGRAM, currentStock: 30.0, minimumThreshold: 20.0, unitCost: 70, supplierId: 'sup-1', storageType: 'PERISHABLE_FRESH' },
+  { id: 'ing-9', name: 'Semoule Moyenne de Blé Dur', unit: UnitOfMeasure.KILOGRAM, currentStock: 40.0, minimumThreshold: 25.0, unitCost: 160, supplierId: 'sup-3', storageType: 'NON_PERISHABLE' },
+  { id: 'ing-10', name: 'Chocolat Noir Pâtissier 64%', unit: UnitOfMeasure.KILOGRAM, currentStock: 8.5, minimumThreshold: 5.0, unitCost: 1450, supplierId: 'sup-3', storageType: 'NON_PERISHABLE' },
+  { id: 'ing-11', name: 'Oeufs Frais Fermiers', unit: UnitOfMeasure.PIECE, currentStock: 180, minimumThreshold: 90, unitCost: 22, supplierId: 'sup-2', storageType: 'PERISHABLE_FRESH' },
+  { id: 'ing-12', name: 'Barquettes Kraft Écologiques 750ml', unit: UnitOfMeasure.PIECE, currentStock: 450, minimumThreshold: 200, unitCost: 35, supplierId: 'sup-4', storageType: 'NON_PERISHABLE' },
 ];
 
 export const initialRecipes: DbRecipe[] = [

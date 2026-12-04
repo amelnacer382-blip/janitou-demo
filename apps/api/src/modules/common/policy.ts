@@ -25,6 +25,10 @@ export type Permission =
   | 'tasks.write'
   | 'approvals.read'
   | 'approvals.write'
+  | 'hr.read'
+  | 'hr.write'
+  | 'integrations.read'
+  | 'integrations.write'
   | 'admin.system';
 
 export const ALL_PERMISSIONS: Permission[] = [
@@ -40,6 +44,8 @@ export const ALL_PERMISSIONS: Permission[] = [
   'partners.read', 'partners.write',
   'tasks.read', 'tasks.write',
   'approvals.read', 'approvals.write',
+  'hr.read', 'hr.write',
+  'integrations.read', 'integrations.write',
   'admin.system',
 ];
 
@@ -61,6 +67,8 @@ const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
     'partners.read', 'partners.write',
     'tasks.read', 'tasks.write',
     'approvals.read', 'approvals.write',
+    'hr.read', 'hr.write',
+    'integrations.read', 'integrations.write',
     'analytics.read', 'audit.read',
   ],
   CHEF_KITCHEN: [
@@ -71,6 +79,7 @@ const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
     'partners.read',
     'tasks.read', 'tasks.write',
     'approvals.read', 'approvals.write',
+    'hr.read', 'hr.write',
   ],
   PURCHASING_MANAGER: [
     'recipes.read',
@@ -95,6 +104,7 @@ const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
     'orders.read',
     'purchasing.read',
     'accounting.read', 'accounting.write',
+    'integrations.read', 'integrations.write',
     'analytics.read',
     'audit.read',
     'approvals.read', 'approvals.write',
@@ -119,6 +129,23 @@ const ROLE_PERMISSIONS: Record<StaffRole, Permission[]> = {
     'accounting.read',
     'approvals.read', 'approvals.write',
     'tasks.read', 'tasks.write',
+  ],
+  READ_ONLY: [
+    'customers.read',
+    'recipes.read',
+    'menus.read',
+    'orders.read',
+    'production.read',
+    'purchasing.read',
+    'delivery.read',
+    'accounting.read',
+    'analytics.read',
+    'audit.read',
+    'partners.read',
+    'tasks.read',
+    'approvals.read',
+    'hr.read',
+    'integrations.read',
   ],
 };
 
@@ -151,6 +178,8 @@ const LEGACY_POLICIES: LegacyPolicy[] = [
   { prefix: '/api/v1/tasks', permission: 'tasks.read' },
   { prefix: '/api/v1/approvals', permission: 'approvals.read' },
   { prefix: '/api/v1/emergency', permission: 'production.read' },
+  { prefix: '/api/v1/hr', permission: 'hr.read' },
+  { prefix: '/api/v1/integrations', permission: 'integrations.read' },
   { prefix: '/api/v1/system', permission: 'admin.system' },
 ];
 

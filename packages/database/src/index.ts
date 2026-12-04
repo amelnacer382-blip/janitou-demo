@@ -50,6 +50,8 @@ export interface DatabaseState {
   passwordResets?: unknown[];
   ledgerEntries?: unknown[];
   approvals?: unknown[];
+  staffShifts?: unknown[];
+  staffAttendance?: unknown[];
   advancedRules?: unknown;
   settings?: unknown;
   metadata?: {
@@ -110,6 +112,8 @@ function computeTables(state?: Omit<DatabaseState, 'metadata'> | null): Record<s
     passwordResets: state?.passwordResets?.length || 0,
     ledgerEntries: state?.ledgerEntries?.length || 0,
     approvals: state?.approvals?.length || 0,
+    staffShifts: state?.staffShifts?.length || 0,
+    staffAttendance: state?.staffAttendance?.length || 0,
   };
 }
 

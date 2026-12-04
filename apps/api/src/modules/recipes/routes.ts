@@ -23,6 +23,22 @@ export async function handleRecipeRoutes(
     return true;
   }
 
+  // DOC-26 §5: Bulk ingredient / pricing / stock import
+  if (pathname === '/api/v1/ingredients/import' && method === 'POST') {
+    const body = await readJsonBody<{ rows?: unknown[] }>(req);
+    if (!Array.isArray(body.rows) || body.rows.length === 0 || body.rows.length > 500) {
+      sendError(res, 400, 'Validation Error', 'rows (1..500 éléments) requis.');
+      return true;
+    }
+    const actor = authenticatedStaff(req);
+    const result = janitouStore.importIngredientsBatch(
+      body.rows as Parameters<typeof janitouStore.importIngredientsBatch>[0],
+      actor ? { id: actor.id, name: actor.fullName } : undefined
+    );
+    sendJson(res, 200, result);
+    return true;
+  }
+
   // Stock update
   const ingredientStockMatch = pathname.match(/^\/api\/v1\/ingredients\/([^/]+)\/stock$/);
   if (ingredientStockMatch && method === 'PATCH') {

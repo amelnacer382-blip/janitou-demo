@@ -20,15 +20,19 @@ export const openApiSpec = {
     },
   ],
   tags: [
-    { name: 'System & Health', description: 'Surveillance, sauvegardes et journal d\'audit' },
-    { name: 'Customers', description: 'Gestion des clients et soldes' },
-    { name: 'Recipes & Costs', description: 'Fiches techniques et simulateur de marge' },
-    { name: 'Menus', description: 'Planning hebdomadaire des repas' },
+    { name: 'System & Health', description: 'Surveillance, sauvegardes chiffrées et journal d\'audit' },
+    { name: 'Auth & Security', description: 'Authentification staff, MFA TOTP et sessions' },
+    { name: 'Client & Simple', description: 'Catalogue public, commandes invité et PWA Manager' },
+    { name: 'Customers', description: 'Gestion des clients, imports et soldes' },
+    { name: 'Recipes & Costs', description: 'Fiches techniques, ingrédients et simulateur de marge' },
+    { name: 'Menus', description: 'Planning hebdomadaire et moteur de règles' },
     { name: 'Orders', description: 'Commandes et abonnements clients' },
-    { name: 'Production', description: 'Moteur de calcul culinaire et KDS' },
-    { name: 'Purchasing', description: 'Approvisionnements et commandes fournisseurs' },
-    { name: 'Logistics', description: 'Tournées de livraison et chauffeurs' },
-    { name: 'Analytics', description: 'Finances, facturation et 14 rapports' },
+    { name: 'Production', description: 'Moteur de calcul culinaire, ateliers et KDS' },
+    { name: 'Purchasing', description: 'Approvisionnements J-2/J-1 et commandes fournisseurs' },
+    { name: 'Logistics', description: 'Tournées de livraison, véhicules et chauffeurs' },
+    { name: 'HR & Atelier', description: 'Plannings RH et pointage présences' },
+    { name: 'Analytics', description: 'Finances, facturation, grand livre SHA-256 et 45 rapports' },
+    { name: 'Integrations', description: 'Webhooks messagerie/paiement et export ERP' },
   ],
   paths: {
     '/health': {
@@ -140,9 +144,62 @@ export const openApiSpec = {
     '/api/v1/reports': {
       get: {
         tags: ['Analytics'],
-        summary: 'Catalogue des 14 rapports officiels JANITOU FOOD',
-        responses: { '200': { description: 'Liste des 14 rapports' } },
+        summary: 'Catalogue des 45 rapports officiels JANITOU FOOD',
+        responses: { '200': { description: 'Liste des 45 rapports' } },
       },
+    },
+    '/api/v1/auth/login': {
+      post: {
+        tags: ['Auth & Security'],
+        summary: 'Connexion staff (email + mot de passe + challenge MFA éventuel)',
+        responses: { '200': { description: 'Session Bearer émise' }, '401': { description: 'Identifiants invalides' } },
+      },
+    },
+    '/api/v1/client/catalogue': {
+      get: {
+        tags: ['Client & Simple'],
+        summary: 'Catalogue public des plats actifs avec prix et photos',
+        responses: { '200': { description: 'Catalogue client' } },
+      },
+    },
+    '/api/v1/client/guest-orders': {
+      post: {
+        tags: ['Client & Simple'],
+        summary: 'Demande de commande invité (en attente de validation admin si nouveau client)',
+        responses: { '201': { description: 'Demande enregistrée' } },
+      },
+      get: {
+        tags: ['Client & Simple'],
+        summary: 'Suivi et historique des commandes invité par téléphone',
+        responses: { '200': { description: 'Commandes associées' } },
+      },
+    },
+    '/api/v1/purchasing/schedule': {
+      get: {
+        tags: ['Purchasing'],
+        summary: 'Planification achats J-2 (non périssables) vs J-1 (matières fraîches)',
+        responses: { '200': { description: 'Besoins scindés J-2 / J-1' } },
+      },
+    },
+    '/api/v1/hr/shifts': {
+      get: { tags: ['HR & Atelier'], summary: 'Lister les plannings RH par atelier', responses: { '200': { description: 'Plannings' } } },
+      post: { tags: ['HR & Atelier'], summary: 'Créer un créneau RH atelier', responses: { '201': { description: 'Planning créé' } } },
+    },
+    '/api/v1/hr/attendance': {
+      get: { tags: ['HR & Atelier'], summary: 'Lister les pointages de présence', responses: { '200': { description: 'Présences' } } },
+      post: { tags: ['HR & Atelier'], summary: 'Enregistrer une présence/absence/retard', responses: { '201': { description: 'Pointage enregistré' } } },
+    },
+    '/api/v1/system/backups': {
+      get: { tags: ['System & Health'], summary: 'Lister les sauvegardes et vérifier leur intégrité SHA-256 (ADMIN)', responses: { '200': { description: 'Métadonnées backups' } } },
+    },
+    '/api/v1/system/backup': {
+      get: { tags: ['System & Health'], summary: 'Exporter une sauvegarde (AES-256-GCM si clé configurée, ADMIN + ré-auth)', responses: { '200': { description: 'Snapshot JSON' } } },
+    },
+    '/api/v1/integrations/erp/export': {
+      get: { tags: ['Integrations'], summary: 'Export comptable consolidé pour ERP externe', responses: { '200': { description: 'Snapshot comptable + vérification grand livre' } } },
+    },
+    '/api/v1/webhooks/messaging': {
+      post: { tags: ['Integrations'], summary: 'Webhook accusé de réception WhatsApp / SMS', responses: { '200': { description: 'Statut mis à jour' } } },
     },
   },
 };

@@ -1,5 +1,4 @@
-import { PrismaClient, Role } from '@prisma/client';
-import type { Prisma } from '@prisma/client';
+import type { PrismaClient, Prisma, Role } from '@prisma/client';
 import type {
   DatabaseConfig,
   DatabaseHealth,
@@ -12,7 +11,15 @@ const clients = new Map<string, PrismaClient>();
 async function getClient(databaseUrl: string): Promise<PrismaClient> {
   const existing = clients.get(databaseUrl);
   if (existing) return existing;
-  const client = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
+  const mod = await import('@prisma/client').catch(async () => {
+    const { resolve } = await import('node:path');
+    const { pathToFileURL } = await import('node:url');
+    return import(
+      pathToFileURL(resolve(process.cwd(), 'packages/database/node_modules/@prisma/client/default.js')).href
+    );
+  });
+  const PrismaCtor = (mod as { PrismaClient: typeof PrismaClient }).PrismaClient;
+  const client = new PrismaCtor({ datasources: { db: { url: databaseUrl } } });
   clients.set(databaseUrl, client);
   return client;
 }
@@ -53,6 +60,8 @@ function countRecords(state?: Omit<DatabaseState, 'metadata'>): { tables: Record
     passwordResets: state?.passwordResets?.length || 0,
     ledgerEntries: state?.ledgerEntries?.length || 0,
     approvals: state?.approvals?.length || 0,
+    staffShifts: state?.staffShifts?.length || 0,
+    staffAttendance: state?.staffAttendance?.length || 0,
   };
   return { tables, total: Object.values(tables).reduce((sum, count) => sum + count, 0) };
 }
